@@ -10,7 +10,6 @@ import { sanitizeText } from '../lib/sanitization';
 import { useAuth } from '../contexts/AuthContext';
 import { where, orderBy, onSnapshot, query, collection, Timestamp, doc, increment, limit } from 'firebase/firestore';
 import { db } from '../lib/firebase.config';
-import { notificationService } from '../services/notificationService';
 
 interface Conversation {
   id: string;
@@ -462,22 +461,8 @@ export const ChatScreen: React.FC = () => {
 
       await FirestoreService.updateDocument(COLLECTIONS.CHAT_CONVERSATIONS, selectedConversation.id, updates);
 
-      // Notify the recipient about new message (non-blocking)
-      const recipientId = selectedConversation.buyer_id === user.uid
-        ? selectedConversation.vendor_id
-        : selectedConversation.buyer_id;
-
-      const senderName = selectedConversation.buyer_id === user.uid
-        ? selectedConversation.buyer?.full_name || 'Buyer'
-        : selectedConversation.vendor?.business_name || 'Vendor';
-
-      notificationService.createNotification({
-        userId: recipientId,
-        type: 'new_message',
-        title: 'New Message 💬',
-        message: `${senderName}: ${text.substring(0, 50)}${text.length > 50 ? '...' : ''}`,
-        data: { conversationId: selectedConversation.id },
-      }).catch(e => logger.warn('Failed to create message notification', e));
+      // Message notifications are created by the backend trigger after this
+      // message write succeeds, keeping recipient notification writes trusted.
     } catch (error) {
       logger.error('Error sending message', error);
       // Restore input on failure so user can retry

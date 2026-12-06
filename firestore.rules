@@ -182,7 +182,18 @@ service cloud.firestore {
         get(/databases/$(database)/documents/chat_conversations/$(request.resource.data.conversation_id)).data.buyer_id == request.auth.uid ||
         get(/databases/$(database)/documents/chat_conversations/$(request.resource.data.conversation_id)).data.vendor_id == request.auth.uid
       );
-      allow update, delete: if isAuthenticated() && (
+      allow update: if isAuthenticated() && (
+        isAdmin() ||
+        (
+          (
+            get(/databases/$(database)/documents/chat_conversations/$(resource.data.conversation_id)).data.buyer_id == request.auth.uid ||
+            get(/databases/$(database)/documents/chat_conversations/$(resource.data.conversation_id)).data.vendor_id == request.auth.uid
+          ) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['is_read']) &&
+          request.resource.data.is_read is bool
+        )
+      );
+      allow delete: if isAuthenticated() && (
         resource.data.sender_id == request.auth.uid || isAdmin()
       );
     }

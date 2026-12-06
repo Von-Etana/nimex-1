@@ -195,6 +195,20 @@
             ]
         },
         {
+            "collectionGroup": "chat_conversations",
+            "queryScope": "COLLECTION",
+            "fields": [
+                {
+                    "fieldPath": "vendor_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "unread_vendor",
+                    "order": "ASCENDING"
+                }
+            ]
+        },
+        {
             "collectionGroup": "notifications",
             "queryScope": "COLLECTION",
             "fields": [

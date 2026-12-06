@@ -2,12 +2,14 @@ import * as functions from "firebase-functions";
 import * as admin from "firebase-admin";
 import * as crypto from "crypto";
 import axios, { AxiosError } from "axios";
+import { defineSecret } from "firebase-functions/params";
 
 /**
  * Terminal Africa API documentation references:
- * - Rates: https://docs.terminal.africa/rates
- * - Shipments: https://docs.terminal.africa/shipments
- * - Webhooks: https://docs.terminal.africa/webhooks
+ * - Rates: https://docs.terminal.africa/tship/rate/get-quotes-for-shipment
+ * - Shipments: https://docs.terminal.africa/tship/shipment/create-shipment
+ * - Pickup: https://docs.terminal.africa/tship/shipment/arrange-pickup-and-delivery-for-shipment
+ * - Webhooks: https://docs.terminal.africa/tship/miscallaneous/webhook-events/handling-webhook-events
  *
  * The implementation below uses the v1 endpoints. If Terminal Africa has
  * changed the endpoint for booking a shipment from a rate, update the
@@ -61,6 +63,18 @@ const terminalClient = () => {
     });
 };
 
+const requireAuthenticatedUser = (context: any) => {
+    if (!context.auth?.uid) {
+        throw new functions.https.HttpsError(
+            "unauthenticated",
+            "You must be signed in to use delivery services."
+        );
+    }
+};
+
+const terminalSecret = defineSecret("TERMINAL_SECRET_KEY");
+const terminalOptions = { secrets: [terminalSecret] };
+
 /**
  * Normalise an error thrown by Axios into a human-readable message.
  * Handles cases where Terminal Africa returns HTML (e.g. 502 / 504 gateway
@@ -107,11 +121,10 @@ const extractAxiosErrorMessage = (error: unknown): string => {
  *
  * Falls back to mock data when TERMINAL_SECRET_KEY is not configured.
  */
-export const getTerminalRates = functions.https.onCall(async (request: any) => {
-
-
+export const getTerminalRates = functions.https.onCall(terminalOptions, async (request) => {
+    requireAuthenticatedUser(request.auth);
     const data = request.data || request;
-    const { pickup_address, delivery_address, weight } = data;
+    const { pickup_address, delivery_address, parcels } = data;
 
     if (!pickup_address || !delivery_address) {
         throw new functions.https.HttpsError(
@@ -169,81 +182,68 @@ export const getTerminalRates = functions.https.onCall(async (request: any) => {
     try {
         const client = terminalClient();
 
-        // Helper to resolve address into Terminal Africa address_id
-        const resolveAddressId = async (addr: any, defaultName: string) => {
-            if (typeof addr === "string" && addr.startsWith("AD-")) {
-                return addr;
-            }
-            const phone = addr.phone || "+2348000000000";
-            const email = addr.email || "support@nimex.ng";
-            const nameParts = (addr.name || defaultName).split(" ");
-            const first_name = addr.first_name || nameParts[0] || "Customer";
-            const last_name = addr.last_name || nameParts.slice(1).join(" ") || "Nimex";
-            const line1 = addr.line1 || addr.street || addr.address || "Main Street";
-            const city = addr.city || "Ikeja";
-            const state = addr.state || "Lagos";
-            const country = addr.country === "Nigeria" ? "NG" : (addr.country || "NG");
-
-            const res = await client.post("/addresses", {
-                first_name,
-                last_name,
-                phone,
-                email,
-                line1,
-                city,
-                state,
-                country,
+        const normalizeAddress = (addr: any, defaultName: string) => {
+            const nameParts = String(addr.name || defaultName).trim().split(/\s+/);
+            return {
+                first_name: addr.first_name || nameParts[0] || "Customer",
+                last_name: addr.last_name || nameParts.slice(1).join(" ") || "Nimex",
+                phone: addr.phone || "+2348000000000",
+                email: addr.email || "support@nimex.ng",
+                line1: addr.line1 || addr.street || addr.address || "Main Street",
+                line2: addr.line2 || "",
+                city: addr.city || "Ikeja",
+                state: addr.state || "Lagos",
+                country: addr.country === "Nigeria" ? "NG" : (addr.country || "NG"),
+                zip: addr.postal_code || addr.postalCode || addr.zip || "",
                 is_residential: true,
-            });
-            return res.data?.data?.address_id;
+            };
         };
 
-        const [pickupAddressId, deliveryAddressId] = await Promise.all([
-            resolveAddressId(pickup_address, "Vendor Store"),
-            resolveAddressId(delivery_address, "Buyer Customer"),
-        ]);
-
-        // Create parcel
-        const parcelWeight = typeof weight === "number" && weight > 0 ? weight : 1;
-        const parcelRes = await client.post("/parcels", {
+        const normalizedParcels = Array.isArray(parcels) && parcels.length > 0 ? parcels : [{
+            weight: 1,
             description: "Nimex Order Package",
-            weight_unit: "kg",
-            weight: parcelWeight,
-            items: [
-                {
-                    name: "Order Items",
-                    description: "Nimex Goods",
+            value: 5000,
+        }];
+
+        const quotesRes = await client.post("/rates/shipment/quotes", {
+            pickup_address: normalizeAddress(pickup_address, "Vendor Store"),
+            delivery_address: normalizeAddress(delivery_address, "Buyer Customer"),
+            currency: "NGN",
+            parcel: {
+                description: normalizedParcels.map((p: any) => p.description).filter(Boolean).join(", ") || "Nimex Order Package",
+                weight_unit: "kg",
+                items: normalizedParcels.map((p: any) => ({
+                    name: p.description || "Order Item",
+                    description: p.description || "Nimex Goods",
                     currency: "NGN",
-                    value: 5000,
+                    value: Number(p.value || 0),
                     quantity: 1,
-                    weight: parcelWeight,
-                },
-            ],
+                    weight: Math.max(Number(p.weight || 1), 0.1),
+                })),
+                weight: normalizedParcels.reduce((total: number, p: any) => total + Math.max(Number(p.weight || 1), 0.1), 0),
+            },
+            persist_data: true,
         });
-        const parcelId = parcelRes.data?.data?.parcel_id;
 
-        // Fetch live rates
-        const ratesRes = await client.get(
-            `/rates/shipment?pickup_address=${pickupAddressId}&delivery_address=${deliveryAddressId}&currency=NGN&parcel_id=${parcelId}`
-        );
-
-        const terminalRates = ratesRes.data?.data || [];
+        const terminalRates = quotesRes.data?.data || [];
         const formattedRates = terminalRates.map((r: any) => ({
             id: r.rate_id || r.id,
-            rate_id: r.rate_id,
+            rate_id: r.rate_id || r.id,
             carrier_name: r.carrier_name,
             carrier_slug: r.carrier_slug,
             carrier_logo: r.carrier_logo,
-            amount: r.amount || r.default_amount,
+            amount: Number(r.amount ?? r.default_amount ?? 0),
             currency: r.currency || "NGN",
             duration: r.delivery_time || r.delivery_timeline || "1-3 Days",
             carrier_id: r.carrier_id,
+            delivery_date: r.delivery_date,
+            pickup_time: r.pickup_time,
         }));
 
         return {
             success: true,
             data: {
-                shipmentId: parcelId,
+                shipmentId: formattedRates[0]?.shipment || "",
                 rates: formattedRates,
             },
         };
@@ -293,9 +293,8 @@ export const getTerminalRates = functions.https.onCall(async (request: any) => {
 /**
  * Finalise a shipment by booking it with the chosen rate.
  */
-export const createTerminalShipment = functions.https.onCall(async (request: any) => {
-
-
+export const createTerminalShipment = functions.https.onCall(terminalOptions, async (request) => {
+    requireAuthenticatedUser(request.auth);
     const data = request.data || request;
     const { shipmentId, rateId } = data;
 
@@ -334,14 +333,46 @@ export const createTerminalShipment = functions.https.onCall(async (request: any
     // ── Live mode ─────────────────────────────────────────────────────────────
     try {
         const client = terminalClient();
-        // Terminal Africa endpoint: book shipment using selected rate.
-        const response = await client.post(`/shipments/${shipmentId}/rates/${rateId}/ship`, {
+        // Persisted quotes contain the address and parcel ids needed to create
+        // the draft shipment before arranging pickup.
+        const rateResponse = await client.get(`/rates/${rateId}`);
+        const rate = rateResponse.data?.data || {};
+        const addressFrom = rate.pickup_address || rate.address_from;
+        const addressTo = rate.delivery_address || rate.address_to;
+        const parcel = rate.parcel || rate.parcel_id;
+
+        if (!addressFrom || !addressTo || !parcel) {
+            throw new Error("Terminal rate is missing persisted address or parcel information.");
+        }
+
+        const shipmentResponse = await client.post("/shipments", {
+            address_from: addressFrom,
+            address_to: addressTo,
+            parcel,
+            shipment_purpose: "commercial",
+            metadata: { nimex_rate_id: rateId },
+        });
+        const shipment = shipmentResponse.data?.data || {};
+        const terminalShipmentId = shipment.shipment_id || shipment.id || shipmentId;
+
+        const pickupResponse = await client.post("/shipments/pickup", {
+            shipment_id: terminalShipmentId,
             rate_id: rateId,
         });
+        const response = pickupResponse.data?.data || {};
+        const extras = response.extras || {};
 
         return {
             success: true,
-            data: response.data.data,
+            data: {
+                id: response.shipment_id || response.id || terminalShipmentId,
+                tracking_number: response.tracking_number || extras.tracking_number || "",
+                carrier_name: response.carrier_name || rate.carrier_name || "",
+                amount: Number(response.amount || rate.amount || 0),
+                currency: response.currency || rate.currency || "NGN",
+                status: response.status || "confirmed",
+                tracking_url: response.tracking_url || extras.tracking_url || extras.carrier_tracking_url || "",
+            },
         };
     } catch (error: unknown) {
         const message = extractAxiosErrorMessage(error);
@@ -358,9 +389,8 @@ export const createTerminalShipment = functions.https.onCall(async (request: any
  * Create a shipment and arrange pickup in a single API call.
  * Validates required fields before forwarding to Terminal Africa.
  */
-export const quickTerminalShipment = functions.https.onCall(async (request: any) => {
-
-
+export const quickTerminalShipment = functions.https.onCall(terminalOptions, async (request) => {
+    requireAuthenticatedUser(request.auth);
     const data = request.data || request;
 
     // ── Input validation ───────────────────────────────────────────────────────
@@ -418,9 +448,8 @@ export const quickTerminalShipment = functions.https.onCall(async (request: any)
 // 4. Track Shipment
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const trackTerminalShipment = functions.https.onCall(async (request: any) => {
-
-
+export const trackTerminalShipment = functions.https.onCall(terminalOptions, async (request) => {
+    requireAuthenticatedUser(request.auth);
     const data = request.data || request;
     const { shipmentId } = data;
 
@@ -465,11 +494,21 @@ export const trackTerminalShipment = functions.https.onCall(async (request: any)
     // ── Live mode ─────────────────────────────────────────────────────────────
     try {
         const client = terminalClient();
-        const response = await client.get(`/shipments/${shipmentId}/track`);
+        const response = await client.get(`/shipments/${shipmentId}`);
+        const shipment = response.data?.data || {};
+        const events = Array.isArray(shipment.events) ? shipment.events : [];
 
         return {
             success: true,
-            data: response.data.data,
+            data: {
+                status: shipment.status || "unknown",
+                location: shipment.location,
+                history: events.map((event: any) => ({
+                    status: event.status || event.name || "update",
+                    description: event.description || event.message || "Shipment status updated",
+                    time: event.created_at || event.updated_at || event.time || new Date().toISOString(),
+                })),
+            },
         };
     } catch (error: unknown) {
         const message = extractAxiosErrorMessage(error);
@@ -482,7 +521,8 @@ export const trackTerminalShipment = functions.https.onCall(async (request: any)
 // 5. Get Carriers
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const getTerminalCarriers = functions.https.onCall(async () => {
+export const getTerminalCarriers = functions.https.onCall(terminalOptions, async (request) => {
+    requireAuthenticatedUser(request.auth);
     const { secretKey } = getTerminalConfig();
 
     // ── Mock mode ──────────────────────────────────────────────────────────────
@@ -523,10 +563,8 @@ export const getTerminalCarriers = functions.https.onCall(async () => {
  *
  * Security:
  *   - Only POST requests are accepted.
- *   - The HMAC-SHA256 signature sent in the `x-terminal-signature` header is
- *     verified against TERMINAL_WEBHOOK_SECRET before any Firestore writes.
- *     If the secret is not configured the check is skipped with a warning
- *     (permissive during development; set the secret in production).
+ *   - The HMAC-SHA512 signature sent in the `x-terminal-signature` header is
+ *     verified against the Terminal API secret before any Firestore writes.
  *
  * Firestore data model (corrected):
  *   - Shipment status lives in the `deliveries` collection keyed by
@@ -537,7 +575,7 @@ export const getTerminalCarriers = functions.https.onCall(async () => {
  *   - shipment.status_updated   → updates delivery + order
  *   - shipment.delivered        → marks delivery + order as delivered
  */
-export const terminalWebhook = functions.https.onRequest(async (req, res) => {
+export const terminalWebhook = functions.https.onRequest(terminalOptions, async (req, res) => {
     // ── Method guard ───────────────────────────────────────────────────────────
     if (req.method !== "POST") {
         res.status(405).send("Method Not Allowed");
@@ -545,9 +583,10 @@ export const terminalWebhook = functions.https.onRequest(async (req, res) => {
     }
 
     // ── Signature verification ─────────────────────────────────────────────────
-    const { webhookSecret } = getTerminalConfig();
+    const { secretKey, webhookSecret } = getTerminalConfig();
+    const signatureSecret = secretKey || webhookSecret;
 
-    if (webhookSecret) {
+    if (signatureSecret) {
         const incomingSignature =
             req.headers["x-terminal-signature"] as string | undefined;
 
@@ -557,22 +596,21 @@ export const terminalWebhook = functions.https.onRequest(async (req, res) => {
             return;
         }
 
-        // Terminal Africa signs the raw JSON body with HMAC-SHA256
+        // Terminal Africa signs the raw JSON body with HMAC-SHA512 using the API secret key.
         const rawBody =
             typeof req.rawBody !== "undefined"
                 ? req.rawBody
                 : Buffer.from(JSON.stringify(req.body));
 
         const expectedSignature = crypto
-            .createHmac("sha256", webhookSecret)
+            .createHmac("sha512", signatureSecret)
             .update(rawBody)
             .digest("hex");
 
         // Constant-time comparison to prevent timing attacks
-        const signaturesMatch = crypto.timingSafeEqual(
-            Buffer.from(incomingSignature),
-            Buffer.from(expectedSignature)
-        );
+        const provided = Buffer.from(incomingSignature);
+        const expected = Buffer.from(expectedSignature);
+        const signaturesMatch = provided.length === expected.length && crypto.timingSafeEqual(provided, expected);
 
         if (!signaturesMatch) {
             console.error("Terminal Webhook: invalid signature.");
@@ -580,10 +618,9 @@ export const terminalWebhook = functions.https.onRequest(async (req, res) => {
             return;
         }
     } else {
-        console.warn(
-            "Terminal Webhook: TERMINAL_WEBHOOK_SECRET is not set. " +
-            "Signature verification skipped. Configure this in production."
-        );
+        console.error("Terminal Webhook: no signature secret configured.");
+        res.status(503).send("Webhook secret is not configured");
+        return;
     }
 
     // ── Process event ──────────────────────────────────────────────────────────

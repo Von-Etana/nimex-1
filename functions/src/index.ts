@@ -1228,6 +1228,13 @@ export const createTerminalShipment = terminal.createTerminalShipment;
 export const quickTerminalShipment = terminal.quickTerminalShipment;
 export const trackTerminalShipment = terminal.trackTerminalShipment;
 export const getTerminalCarriers = terminal.getTerminalCarriers;
+export const terminalWebhook = terminal.terminalWebhook;
+
+// Export GIGL Logistics Functions
+import * as gigl from './gigl';
+export const getGiglPrice = gigl.getGiglPrice;
+export const trackGiglShipment = gigl.trackGiglShipment;
+export const createGiglDropoff = gigl.createGiglDropoff;
 
 // Export Google Maps proxy functions
 import * as googleMaps from './googleMaps';

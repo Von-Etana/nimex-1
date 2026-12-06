@@ -387,20 +387,21 @@ export const onOrderStatusUpdateNotifyBuyer = onDocumentUpdated('orders/{orderId
 /**
  * Trigger: Notify Recipient on New Chat Message
  */
-export const onChatMessageNotifyRecipient = onDocumentCreated('chatRooms/{chatId}/messages/{messageId}', async (event) => {
+export const onChatMessageNotifyRecipient = onDocumentCreated('chat_messages/{messageId}', async (event) => {
   const message = event.data?.data();
   if (!message) return;
 
-  const chatId = event.params.chatId;
-  const senderId = message.senderId;
+  const chatId = message.conversation_id;
+  const senderId = message.sender_id;
+  if (!chatId || !senderId) return;
 
-  // Get the chat room to find the other participant
-  const roomSnap = await db.collection('chatRooms').doc(chatId).get();
+  // Get the conversation to find the other participant.
+  const roomSnap = await db.collection('chat_conversations').doc(chatId).get();
   const room = roomSnap.data();
 
   if (!room) return;
 
-  const recipientId = room.participants?.find((p: string) => p !== senderId);
+  const recipientId = room.buyer_id === senderId ? room.vendor_id : room.buyer_id;
   if (!recipientId) return;
 
   // Get sender's name for the notification
@@ -408,7 +409,7 @@ export const onChatMessageNotifyRecipient = onDocumentCreated('chatRooms/{chatId
   const senderName = senderProfileSnap.data()?.full_name || 'Someone';
 
   const title = `New Message from ${senderName}`;
-  const body = message.text || 'Sent an attachment';
+  const body = message.message_text || (message.image_url ? 'Sent an attachment' : 'New message');
 
   await createInAppNotification(recipientId, 'new_message', title, body, { chatId });
   await sendPushNotification(recipientId, title, body, { chatId, type: 'new_message' });

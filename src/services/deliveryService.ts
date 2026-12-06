@@ -4,6 +4,7 @@ import { COLLECTIONS } from '../lib/collections';
 import { logger } from '../lib/logger';
 import { Timestamp } from 'firebase/firestore';
 import { terminalService } from './terminalService';
+import { giglService } from './giglService';
 import { emailNotificationService } from './emailNotificationService';
 
 
@@ -56,6 +57,90 @@ interface DeliveryResponse {
 class DeliveryService {
   async createDelivery(request: CreateDeliveryRequest): Promise<DeliveryResponse> {
     try {
+      // GIGL is the production default. Set NIMEX_DELIVERY_PROVIDER=terminal
+      // only when an existing Terminal shipment must be created explicitly.
+      const provider = import.meta.env.VITE_DELIVERY_PROVIDER || 'gigl';
+      if (provider === 'gigl') {
+        const giglResult = await giglService.createDropoff({
+          senderDetails: {
+            Name: request.pickupAddress.fullName,
+            PhoneNumber: request.pickupAddress.phone,
+            Address: `${request.pickupAddress.addressLine1}, ${request.pickupAddress.city}, ${request.pickupAddress.state}`,
+          },
+          receiverDetails: {
+            Name: request.deliveryAddress.fullName,
+            PhoneNumber: request.deliveryAddress.phone,
+            Address: `${request.deliveryAddress.addressLine1}, ${request.deliveryAddress.city}, ${request.deliveryAddress.state}`,
+          },
+          shipmentDetails: {
+            ShipmentType: 2,
+            DeliveryType: request.deliveryType === 'standard' ? 0 : 1,
+            PickUpOptions: 0,
+            VehicleType: 1,
+            Description: request.packageDetails.description,
+            Value: request.packageDetails.value,
+          },
+          items: [{
+            ItemName: request.packageDetails.description,
+            Quantity: 1,
+            Weight: request.packageDetails.weight,
+            Value: request.packageDetails.value,
+          }],
+        });
+
+        if (!giglResult?.success) {
+          throw new Error(giglResult?.error || 'Failed to create shipment with GIGL');
+        }
+
+        const response = giglResult.data || {};
+        const trackingNumber = String(
+          response.waybill || response.Waybill || response.wayBill || response.tracking_number || response.TrackingNumber || ''
+        );
+        if (!trackingNumber) {
+          throw new Error('GIGL created the shipment but did not return a waybill number.');
+        }
+
+        const deliveryId = `delivery_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+        await FirestoreService.setDocument(COLLECTIONS.DELIVERIES, deliveryId, {
+          order_id: request.orderId,
+          vendor_id: request.vendorId,
+          buyer_id: request.buyerId,
+          logistics_provider: 'gigl',
+          gigl_waybill: trackingNumber,
+          tracking_number: trackingNumber,
+          pickup_address: request.pickupAddress,
+          delivery_address: request.deliveryAddress,
+          delivery_type: request.deliveryType,
+          package_weight: request.packageDetails.weight,
+          package_dimensions: {
+            length: request.packageDetails.length,
+            width: request.packageDetails.width,
+            height: request.packageDetails.height,
+          },
+          delivery_cost: request.deliveryCost,
+          estimated_delivery_date: request.deliveryType === 'same_day' ? '1 Day' : request.deliveryType === 'express' ? '1-2 Days' : '3-5 Days',
+          delivery_status: 'pickup_scheduled',
+          delivery_notes: request.deliveryNotes,
+          gigl_response_data: response,
+          created_at: Timestamp.now(),
+          updated_at: Timestamp.now(),
+        });
+        await FirestoreService.updateDocument(COLLECTIONS.ORDERS, request.orderId, {
+          status: 'processing',
+          tracking_number: trackingNumber,
+        });
+
+        return {
+          success: true,
+          data: {
+            deliveryId,
+            trackingNumber,
+            trackingUrl: '',
+            estimatedDeliveryDate: request.deliveryType === 'same_day' ? '1 Day' : request.deliveryType === 'express' ? '1-2 Days' : '3-5 Days',
+          },
+        };
+      }
+
       // Step 1: Fetch rates for the shipment first
       const ratesResult = await terminalService.getRates({
         pickupAddress: request.pickupAddress,
@@ -276,6 +361,13 @@ class DeliveryService {
     error?: string;
   }> {
     try {
+      const provider = import.meta.env.VITE_DELIVERY_PROVIDER || 'gigl';
+      if (provider === 'gigl') {
+        const trackingResult = await giglService.track(shipmentId);
+        if (!trackingResult?.success) throw new Error(trackingResult?.error || 'Failed to track GIGL shipment');
+        return { success: true, data: trackingResult.data };
+      }
+
       const trackingResult = await terminalService.trackShipment(shipmentId);
 
       if (!trackingResult.success || !trackingResult.data) {
@@ -366,6 +458,19 @@ class DeliveryService {
     deliveryType: 'standard' | 'express' | 'same_day'
   ): Promise<{ success: boolean; cost?: number; error?: string }> {
     try {
+      const provider = import.meta.env.VITE_DELIVERY_PROVIDER || 'gigl';
+      if (provider === 'gigl') {
+        const result = await giglService.getPrice({
+          sender: { fullName: 'Vendor Office', phone: '08000000000', addressLine1: 'Main Pickup St', city: pickupCity, state: pickupState },
+          receiver: { fullName: 'Buyer Destination', phone: '08000000000', addressLine1: 'Main Delivery St', city: deliveryCity, state: deliveryState },
+          items: [{ ItemName: 'Package Delivery', Quantity: 1, Weight: weight, Value: 0 }],
+          deliveryType,
+        });
+        const amount = Number(result?.data?.amount);
+        if (result?.success && Number.isFinite(amount)) return { success: true, cost: amount };
+        throw new Error(result?.error || 'Unable to calculate GIGL delivery cost');
+      }
+
       const ratesResult = await terminalService.getRates({
         pickupAddress: {
           fullName: 'Vendor Office',
