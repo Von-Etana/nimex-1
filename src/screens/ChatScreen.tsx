@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { Send, MessageCircle, User, Store, Loader2, Image } from 'lucide-react';
 import { Button } from '../components/ui/button';
@@ -8,6 +8,7 @@ import { COLLECTIONS } from '../lib/collections';
 import { logger } from '../lib/logger';
 import { sanitizeText } from '../lib/sanitization';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import { where, orderBy, onSnapshot, query, collection, Timestamp, doc, increment, limit } from 'firebase/firestore';
 import { db } from '../lib/firebase.config';
 
@@ -49,6 +50,7 @@ interface Message {
 export const ChatScreen: React.FC = () => {
   const { vendorId: urlVendorId } = useParams<{ vendorId?: string }>();
   const { user, profile } = useAuth();
+  const { error: showError } = useToast();
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedConversation, setSelectedConversation] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -327,6 +329,19 @@ export const ChatScreen: React.FC = () => {
     };
   }, [selectedConversation?.id, user?.uid]);
 
+  // Update current user's online presence heartbeat while chat is open
+  useEffect(() => {
+    if (!user?.uid) return;
+    const updatePresence = () => {
+      FirestoreService.updateDocument(COLLECTIONS.PROFILES, user.uid, {
+        last_seen: new Date().toISOString(),
+      }).catch(() => {});
+    };
+    updatePresence();
+    const interval = setInterval(updatePresence, 120000);
+    return () => clearInterval(interval);
+  }, [user?.uid]);
+
   // Subscribe to other user's presence
   useEffect(() => {
     if (!selectedConversation || !user?.uid) return;
@@ -340,10 +355,18 @@ export const ChatScreen: React.FC = () => {
     const unsubscribe = onSnapshot(doc(db, COLLECTIONS.PROFILES, otherUserId), (docSnapshot) => {
       if (docSnapshot.exists()) {
         const data = docSnapshot.data();
-        const lastSeen = data.last_seen;
-        // Check if last seen is within 5 minutes
-        const isOnline = lastSeen && (new Date().getTime() - new Date(lastSeen).getTime() < 5 * 60 * 1000);
-        setOtherUserPresence({ isOnline, lastSeen });
+        const rawLastSeen = data.last_seen;
+        const lastSeenDate = rawLastSeen?.toDate
+          ? rawLastSeen.toDate()
+          : rawLastSeen
+            ? new Date(rawLastSeen)
+            : null;
+        const isOnline = Boolean(
+          lastSeenDate &&
+          !Number.isNaN(lastSeenDate.getTime()) &&
+          Date.now() - lastSeenDate.getTime() < 5 * 60 * 1000
+        );
+        setOtherUserPresence({ isOnline, lastSeen: lastSeenDate ? lastSeenDate.toISOString() : null });
       }
     });
 
@@ -465,6 +488,7 @@ export const ChatScreen: React.FC = () => {
       // message write succeeds, keeping recipient notification writes trusted.
     } catch (error) {
       logger.error('Error sending message', error);
+      showError('Failed to send message. Please try again.');
       // Restore input on failure so user can retry
       setNewMessage(text);
     } finally {
@@ -482,13 +506,13 @@ export const ChatScreen: React.FC = () => {
 
     // Validate file type
     if (!file.type.startsWith('image/')) {
-      alert('Please select a valid image file (JPG, PNG, GIF, WEBP).');
+      showError('Please select a valid image file (JPG, PNG, GIF, WEBP).');
       return;
     }
 
     // Validate file size (max 5MB)
     if (file.size > 5 * 1024 * 1024) {
-      alert('Image must be smaller than 5MB.');
+      showError('Image must be smaller than 5MB.');
       return;
     }
 
@@ -530,22 +554,10 @@ export const ChatScreen: React.FC = () => {
 
       await FirestoreService.updateDocument(COLLECTIONS.CHAT_CONVERSATIONS, selectedConversation.id, updates);
 
-      // Notify recipient
-      const recipientId = selectedConversation.buyer_id === user.uid
-        ? selectedConversation.vendor_id
-        : selectedConversation.buyer_id;
-
-      await notificationService.createNotification({
-        userId: recipientId,
-        type: 'new_message',
-        title: 'New Image 📷',
-        message: 'You received a new image',
-        data: { conversationId: selectedConversation.id },
-      });
-
-      // Conversations update via real-time subscriptions
+      // Recipient notification is created server-side by onChatMessageNotifyRecipient.
     } catch (error) {
       logger.error('Error uploading image', error);
+      showError('Failed to upload image. Please try again.');
     } finally {
       setUploadingImage(false);
       // Reset file input
