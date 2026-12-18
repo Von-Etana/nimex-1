@@ -130,6 +130,15 @@ class DeliveryService {
           tracking_number: trackingNumber,
         });
 
+        const historyId = `history_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+        await FirestoreService.setDocument(COLLECTIONS.DELIVERY_STATUS_HISTORY, historyId, {
+          delivery_id: deliveryId,
+          status: 'pickup_scheduled',
+          notes: `GIGL waybill ${trackingNumber} created`,
+          updated_by: 'vendor',
+          created_at: Timestamp.now(),
+        });
+
         return {
           success: true,
           data: {
@@ -418,26 +427,34 @@ class DeliveryService {
         }
       }
 
-      await FirestoreService.runTransaction(async (transaction) => {
-        // Update delivery
-        await FirestoreService.updateDocument(COLLECTIONS.DELIVERIES, deliveryId, {
-          delivery_proof_url: proofUrl,
-          recipient_name: recipientName,
-          recipient_signature_url: signatureUrl,
-          delivery_status: 'delivered',
-          actual_delivery_date: Timestamp.now(),
-        });
+      const deliveryDoc = await FirestoreService.getDocument<any>(COLLECTIONS.DELIVERIES, deliveryId);
 
-        // Add history
-        const historyId = `history_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-        await FirestoreService.setDocument(COLLECTIONS.DELIVERY_STATUS_HISTORY, historyId, {
-          delivery_id: deliveryId,
-          status: 'delivered',
-          notes: `Delivered to ${recipientName}`,
-          updated_by: 'vendor',
-          created_at: Timestamp.now(),
-        });
+      // Update delivery
+      await FirestoreService.updateDocument(COLLECTIONS.DELIVERIES, deliveryId, {
+        delivery_proof_url: proofUrl,
+        recipient_name: recipientName,
+        recipient_signature_url: signatureUrl,
+        delivery_status: 'delivered',
+        actual_delivery_date: Timestamp.now(),
       });
+
+      // Add history
+      const historyId = `history_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+      await FirestoreService.setDocument(COLLECTIONS.DELIVERY_STATUS_HISTORY, historyId, {
+        delivery_id: deliveryId,
+        status: 'delivered',
+        notes: `Delivered to ${recipientName}`,
+        updated_by: 'vendor',
+        created_at: Timestamp.now(),
+      });
+
+      // Sync parent order status so buyer receives delivered notification & Confirm Delivery button
+      if (deliveryDoc?.order_id) {
+        await FirestoreService.updateDocument(COLLECTIONS.ORDERS, deliveryDoc.order_id, {
+          status: 'delivered',
+          updated_at: Timestamp.now(),
+        });
+      }
 
       return { success: true };
     } catch (error) {

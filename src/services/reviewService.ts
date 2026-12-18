@@ -72,23 +72,8 @@ class ReviewService {
                 created_at: Timestamp.now(),
             });
 
-            // Update product average rating
-            await this.updateProductRating(params.productId);
-
-            // Get product name for notification
-            const product = await FirestoreService.getDocument<any>(COLLECTIONS.PRODUCTS, params.productId);
-
-            // Notify vendor about new review
-            if (product) {
-                await notificationService.notifyNewReview(
-                    params.vendorId,
-                    params.productId,
-                    product.title || 'Product',
-                    params.rating,
-                    params.buyerName
-                );
-            }
-
+            // Product/vendor ratings and vendor notifications are updated server-side
+            // by onReviewCreatedUpdateRatingsAndNotify in Cloud Functions.
             return { success: true, id: reviewId };
         } catch (error) {
             console.error('Error creating review:', error);
@@ -143,11 +128,11 @@ class ReviewService {
      */
     async canUserReview(userId: string, productId: string): Promise<{ canReview: boolean; orderId?: string }> {
         try {
-            // Find completed orders with this product
+            // Find delivered or completed orders with this product
             const orders = await FirestoreService.getDocuments<any>(COLLECTIONS.ORDERS, {
                 filters: [
                     { field: 'buyer_id', operator: '==', value: userId },
-                    { field: 'status', operator: '==', value: 'delivered' },
+                    { field: 'status', operator: 'in', value: ['delivered', 'completed'] },
                 ],
             });
 

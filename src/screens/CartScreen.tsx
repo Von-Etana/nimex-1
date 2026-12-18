@@ -68,7 +68,10 @@ export const CartScreen: React.FC = () => {
   const updateQuantity = (itemId: string, delta: number) => {
     const updated = cartItems.map(item => {
       if (item.id === itemId) {
-        const newQuantity = Math.max(1, item.quantity + delta);
+        const maxStock = typeof (item as any).stock_quantity === 'number' && (item as any).stock_quantity > 0
+          ? (item as any).stock_quantity
+          : Infinity;
+        const newQuantity = Math.min(maxStock, Math.max(1, item.quantity + delta));
         return { ...item, quantity: newQuantity };
       }
       return item;

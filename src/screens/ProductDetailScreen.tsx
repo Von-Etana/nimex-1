@@ -42,7 +42,7 @@ export const ProductDetailScreen: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { success } = useToast();
+  const { success, error } = useToast();
 
   const [product, setProduct] = useState<ProductDetail | null>(null);
   const [vendor, setVendor] = useState<Vendor | null>(null);
@@ -108,9 +108,12 @@ export const ProductDetailScreen: React.FC = () => {
         setReviewRating(5);
         setCanReview(false);
         loadReviews(); // Reload reviews
+      } else {
+        error(result.error || 'Failed to submit review');
       }
-    } catch (error) {
-      logger.error('Error submitting review', error);
+    } catch (err) {
+      logger.error('Error submitting review', err);
+      error('Failed to submit review. Please try again.');
     } finally {
       setIsSubmittingReview(false);
     }
@@ -217,6 +220,11 @@ export const ProductDetailScreen: React.FC = () => {
     }
 
     if (!product) return;
+    const stock = Number(product.stock_quantity ?? 0);
+    if (stock <= 0) {
+      error('This product is currently out of stock.');
+      return;
+    }
 
     // Get existing cart from localStorage
     const cartJson = localStorage.getItem('nimex_cart');
@@ -231,15 +239,21 @@ export const ProductDetailScreen: React.FC = () => {
       image: images[0],
       vendor_id: product.vendor_id,
       vendor_name: vendor?.business_name || 'Vendor',
-      quantity: 1
+      quantity: 1,
+      stock_quantity: stock,
     };
 
     // Check if product already in cart
     const existingIndex = existingCart.findIndex((item: any) => item.product_id === product.id);
 
     if (existingIndex >= 0) {
+      if (existingCart[existingIndex].quantity >= stock) {
+        error(`Only ${stock} unit(s) available in stock.`);
+        return;
+      }
       // Update quantity
       existingCart[existingIndex].quantity += 1;
+      existingCart[existingIndex].stock_quantity = stock;
     } else {
       // Add new item
       existingCart.push(cartItem);
@@ -263,6 +277,11 @@ export const ProductDetailScreen: React.FC = () => {
     }
 
     if (!product) return;
+    const stock = Number(product.stock_quantity ?? 0);
+    if (stock <= 0) {
+      error('This product is currently out of stock.');
+      return;
+    }
 
     // Create cart item for checkout
     const buyNowItem = {
@@ -434,18 +453,29 @@ export const ProductDetailScreen: React.FC = () => {
             </div>
 
             <div className="flex flex-col gap-3">
+              {Number(product.stock_quantity ?? 0) <= 0 ? (
+                <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm font-medium text-red-700 text-center">
+                  Out of Stock
+                </div>
+              ) : (
+                <p className="font-sans text-xs text-emerald-700 font-medium">
+                  In Stock ({product.stock_quantity} available)
+                </p>
+              )}
               <div className="flex gap-3">
                 <Button
                   onClick={handleBuyNow}
-                  className="flex-1 h-12 bg-gradient-to-r from-primary-600 to-primary-500 hover:from-primary-700 hover:to-primary-600 text-white font-semibold shadow-lg"
+                  disabled={Number(product.stock_quantity ?? 0) <= 0}
+                  className="flex-1 h-12 bg-gradient-to-r from-primary-600 to-primary-500 hover:from-primary-700 hover:to-primary-600 text-white font-semibold shadow-lg disabled:opacity-50"
                 >
                   <Zap className="w-5 h-5 mr-2" />
-                  Buy Now
+                  {Number(product.stock_quantity ?? 0) <= 0 ? 'Out of Stock' : 'Buy Now'}
                 </Button>
                 <Button
                   onClick={handleAddToCart}
+                  disabled={Number(product.stock_quantity ?? 0) <= 0}
                   variant="outline"
-                  className="flex-1 h-12 border-primary-500 text-primary-500 hover:bg-primary-50"
+                  className="flex-1 h-12 border-primary-500 text-primary-500 hover:bg-primary-50 disabled:opacity-50"
                 >
                   <ShoppingCart className="w-5 h-5 mr-2" />
                   Add to Cart

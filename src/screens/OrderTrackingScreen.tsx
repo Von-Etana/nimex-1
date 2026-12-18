@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import {
   Package,
   Truck,
@@ -10,15 +10,18 @@ import {
   FileText,
   MessageSquare,
   Shield,
+  RefreshCw,
 } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Card, CardContent } from '../components/ui/card';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import { FirestoreService } from '../services/firestore.service';
 import { COLLECTIONS } from '../lib/collections';
 import { where, orderBy, limit } from 'firebase/firestore';
 import { orderService } from '../services/orderService';
 import { flutterwaveService } from '../services/flutterwaveService';
+import { giglService } from '../services/giglService';
 
 interface Order {
   id: string;
@@ -41,6 +44,8 @@ interface Delivery {
   estimated_delivery_date: string;
   actual_delivery_date?: string;
   terminal_tracking_url?: string;
+  gigl_waybill?: string;
+  logistics_provider?: string;
   delivery_proof_url?: string;
   recipient_name?: string;
 }
@@ -62,14 +67,23 @@ interface EscrowTransaction {
 export const OrderTrackingScreen: React.FC = () => {
   const { orderId } = useParams<{ orderId: string }>();
   const [searchParams] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { success: showSuccess, error: showError } = useToast();
   const [order, setOrder] = useState<Order | null>(null);
   const [delivery, setDelivery] = useState<Delivery | null>(null);
   const [statusHistory, setStatusHistory] = useState<StatusHistoryItem[]>([]);
   const [escrow, setEscrow] = useState<EscrowTransaction | null>(null);
   const [loading, setLoading] = useState(true);
   const [confirmingDelivery, setConfirmingDelivery] = useState(false);
+  const [syncingTracking, setSyncingTracking] = useState(false);
+  const [retryingPayment, setRetryingPayment] = useState(false);
+  const [paymentBanner, setPaymentBanner] = useState<{ type: 'success' | 'error'; message: string } | null>(
+    (location.state as any)?.paymentSuccess
+      ? { type: 'success', message: 'Payment confirmed! Your order is now protected by NIMEX Escrow.' }
+      : null
+  );
 
   useEffect(() => {
     if (!user) {
@@ -97,19 +111,25 @@ export const OrderTrackingScreen: React.FC = () => {
       }
 
       // Check if returning from Flutterwave hosted payment
-      const paymentStatusParam = searchParams.get('status');
-      const transactionIdParam = searchParams.get('transaction_id') || searchParams.get('tx_ref');
+      const paymentStatusParam = (searchParams.get('status') || '').toLowerCase();
+      const transactionIdParam = searchParams.get('transaction_id');
 
-      if (
-        (paymentStatusParam === 'successful' || paymentStatusParam === 'completed' || transactionIdParam) &&
+      if (paymentStatusParam === 'cancelled' || paymentStatusParam === 'failed') {
+        setPaymentBanner({
+          type: 'error',
+          message:
+            paymentStatusParam === 'cancelled'
+              ? 'Payment was cancelled. You can retry payment below to complete your order.'
+              : 'Payment failed. Please retry payment to complete your order.',
+        });
+      } else if (
+        (paymentStatusParam === 'successful' || paymentStatusParam === 'completed' || Boolean(transactionIdParam)) &&
         orderData.payment_status !== 'paid'
       ) {
         try {
-          const verifyRef = transactionIdParam || orderData.payment_reference;
-          if (verifyRef) {
-            const verifyResult = await flutterwaveService.verifyPayment(verifyRef);
+          if (transactionIdParam) {
+            const verifyResult = await flutterwaveService.verifyPayment(transactionIdParam);
             if (verifyResult.success) {
-              // Backend verifyFlutterwavePayment updates order payment_status and creates escrow server-side
               const refreshedOrder = await FirestoreService.getDocument<any>(COLLECTIONS.ORDERS, orderId);
               if (refreshedOrder) {
                 orderData = refreshedOrder;
@@ -117,6 +137,7 @@ export const OrderTrackingScreen: React.FC = () => {
                 orderData = {
                   ...orderData,
                   payment_status: 'paid',
+                  status: 'confirmed',
                 };
               }
               localStorage.removeItem('nimex_cart');
@@ -125,10 +146,23 @@ export const OrderTrackingScreen: React.FC = () => {
               } catch (e) {
                 // ignore
               }
+              setPaymentBanner({
+                type: 'success',
+                message: 'Payment verified successfully! Your order is confirmed and protected by NIMEX Escrow.',
+              });
+            } else {
+              setPaymentBanner({
+                type: 'error',
+                message: verifyResult.error?.message || 'Could not verify payment. Click Retry Payment below.',
+              });
             }
           }
         } catch (verifyError) {
           console.error('Failed to verify returning Flutterwave payment:', verifyError);
+          setPaymentBanner({
+            type: 'error',
+            message: 'Payment verification encountered an error. You can retry payment below.',
+          });
         }
       }
 
@@ -194,16 +228,79 @@ export const OrderTrackingScreen: React.FC = () => {
 
       if (result.success) {
         await loadOrderDetails();
-        alert('Delivery confirmed! Escrow will be released to vendor.');
+        showSuccess('Delivery confirmed! Escrow has been released to the vendor.');
       } else {
-        alert('Failed to confirm delivery: ' + result.error);
+        showError('Failed to confirm delivery: ' + result.error);
       }
     } catch (error) {
       console.error('Error confirming delivery:', error);
-      alert('Failed to confirm delivery');
+      showError('Failed to confirm delivery');
     } finally {
       setConfirmingDelivery(false);
     }
+  };
+
+  const handleRetryOrderPayment = async () => {
+    if (!order || !user) return;
+    setRetryingPayment(true);
+    try {
+      const res = await flutterwaveService.initializePayment({
+        customerEmail: user.email || `${user.uid}@nimex.ng`,
+        email: user.email || `${user.uid}@nimex.ng`,
+        amountNaira: Number(order.total_amount || 0),
+        amount: Number(order.total_amount || 0),
+        orderId: order.id,
+        callbackUrl: `${window.location.origin}/orders/${order.id}`,
+        metadata: {
+          order_id: order.id,
+          order_ids: order.id,
+          buyer_id: user.uid,
+          type: 'order',
+        },
+      } as any);
+      if (res.success && res.data?.link) {
+        window.location.href = res.data.link;
+      } else {
+        showError(
+          typeof res.error === 'string' ? res.error : res.error?.message || 'Unable to restart payment.'
+        );
+      }
+    } catch (err) {
+      showError('Failed to restart payment');
+    } finally {
+      setRetryingPayment(false);
+    }
+  };
+
+  const handleSyncGigl = async () => {
+    if (!delivery?.id || !delivery?.gigl_waybill) return;
+    setSyncingTracking(true);
+    try {
+      const res = await giglService.syncDeliveryStatus(delivery.id, delivery.gigl_waybill);
+      if (res?.success) {
+        showSuccess('GIGL tracking status updated');
+        await loadOrderDetails();
+      } else {
+        showError(res?.error || 'Could not sync GIGL tracking status');
+      }
+    } catch {
+      showError('Failed to sync GIGL tracking status');
+    } finally {
+      setSyncingTracking(false);
+    }
+  };
+
+  const formatEstimatedDelivery = (raw?: string) => {
+    if (!raw) return '3-5 Business Days';
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime()) && /\d{4}/.test(raw)) {
+      return parsed.toLocaleDateString('en-NG', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+      });
+    }
+    return raw;
   };
 
   const getStatusIcon = (status: string) => {
@@ -279,6 +376,54 @@ export const OrderTrackingScreen: React.FC = () => {
           </p>
         </div>
 
+        {paymentBanner && (
+          <div
+            className={`mb-6 p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+              paymentBanner.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-red-50 border-red-200 text-red-900'
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              {paymentBanner.type === 'success' ? (
+                <CheckCircle className="w-5 h-5 text-emerald-600 flex-shrink-0" />
+              ) : (
+                <AlertCircle className="w-5 h-5 text-red-600 flex-shrink-0" />
+              )}
+              <p className="font-sans text-sm font-medium">{paymentBanner.message}</p>
+            </div>
+            {paymentBanner.type === 'error' && order.payment_status !== 'paid' && (
+              <Button
+                onClick={handleRetryOrderPayment}
+                disabled={retryingPayment}
+                size="sm"
+                className="bg-red-600 hover:bg-red-700 text-white whitespace-nowrap"
+              >
+                {retryingPayment ? 'Redirecting...' : 'Retry Payment'}
+              </Button>
+            )}
+          </div>
+        )}
+
+        {!paymentBanner && order.payment_status === 'pending' && (
+          <div className="mb-6 p-4 rounded-xl border border-amber-200 bg-amber-50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <Clock className="w-5 h-5 text-amber-600 flex-shrink-0" />
+              <p className="font-sans text-sm text-amber-900">
+                Payment is still pending for this order. Complete payment to notify the vendor.
+              </p>
+            </div>
+            <Button
+              onClick={handleRetryOrderPayment}
+              disabled={retryingPayment}
+              size="sm"
+              className="bg-primary-600 hover:bg-primary-700 text-white whitespace-nowrap"
+            >
+              {retryingPayment ? 'Redirecting...' : 'Pay Now'}
+            </Button>
+          </div>
+        )}
+
         <div className="grid lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-6">
             <Card>
@@ -303,24 +448,42 @@ export const OrderTrackingScreen: React.FC = () => {
                           Estimated Delivery
                         </p>
                         <p className="font-sans font-semibold text-neutral-900">
-                          {new Date(delivery.estimated_delivery_date).toLocaleDateString('en-NG', {
-                            weekday: 'short',
-                            month: 'short',
-                            day: 'numeric',
-                          })}
+                          {formatEstimatedDelivery(delivery.estimated_delivery_date)}
                         </p>
                       </div>
-                      {order.tracking_number && (
+                      {(order.tracking_number || delivery.gigl_waybill) && (
                         <div className="text-right">
                           <p className="font-sans text-sm text-neutral-600 mb-1">
-                            Tracking Number
+                            {delivery.gigl_waybill ? 'GIGL Waybill' : 'Tracking Number'}
                           </p>
                           <p className="font-mono font-semibold text-neutral-900">
-                            {order.tracking_number}
+                            {delivery.gigl_waybill || order.tracking_number}
                           </p>
                         </div>
                       )}
                     </div>
+
+                    {delivery.gigl_waybill && (
+                      <div className="flex flex-col sm:flex-row gap-3">
+                        <Button
+                          variant="outline"
+                          onClick={() => window.open(giglService.getTrackingUrl(delivery.gigl_waybill!), '_blank')}
+                          className="flex-1"
+                        >
+                          <Truck className="w-4 h-4 mr-2" />
+                          Track with GIGL
+                        </Button>
+                        <Button
+                          variant="outline"
+                          onClick={handleSyncGigl}
+                          disabled={syncingTracking}
+                          className="flex-1"
+                        >
+                          <RefreshCw className={`w-4 h-4 mr-2 ${syncingTracking ? 'animate-spin' : ''}`} />
+                          {syncingTracking ? 'Syncing...' : 'Sync GIGL Status'}
+                        </Button>
+                      </div>
+                    )}
 
                     {delivery.terminal_tracking_url && (
                       <Button
@@ -331,31 +494,6 @@ export const OrderTrackingScreen: React.FC = () => {
                         <Truck className="w-4 h-4 mr-2" />
                         Track with Terminal
                       </Button>
-                    )}
-
-                    {canConfirmDelivery && (
-                      <Card className="border-green-200 bg-green-50">
-                        <CardContent className="p-4">
-                          <div className="flex items-start gap-3">
-                            <CheckCircle className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
-                            <div className="flex-1">
-                              <h3 className="font-sans font-semibold text-neutral-900 mb-1">
-                                Package Delivered
-                              </h3>
-                              <p className="font-sans text-sm text-neutral-700 mb-3">
-                                Has your package arrived? Confirm delivery to release payment to the vendor.
-                              </p>
-                              <Button
-                                onClick={handleConfirmDelivery}
-                                disabled={confirmingDelivery}
-                                className="bg-green-600 hover:bg-green-700"
-                              >
-                                {confirmingDelivery ? 'Confirming...' : 'Confirm Delivery'}
-                              </Button>
-                            </div>
-                          </div>
-                        </CardContent>
-                      </Card>
                     )}
 
                     {delivery.delivery_proof_url && (
@@ -376,6 +514,31 @@ export const OrderTrackingScreen: React.FC = () => {
                       </div>
                     )}
                   </div>
+                )}
+
+                {canConfirmDelivery && (
+                  <Card className="border-green-200 bg-green-50 mt-6">
+                    <CardContent className="p-4">
+                      <div className="flex items-start gap-3">
+                        <CheckCircle className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
+                        <div className="flex-1">
+                          <h3 className="font-sans font-semibold text-neutral-900 mb-1">
+                            Package Delivered
+                          </h3>
+                          <p className="font-sans text-sm text-neutral-700 mb-3">
+                            Has your package arrived? Confirm delivery to release payment to the vendor.
+                          </p>
+                          <Button
+                            onClick={handleConfirmDelivery}
+                            disabled={confirmingDelivery}
+                            className="bg-green-600 hover:bg-green-700"
+                          >
+                            {confirmingDelivery ? 'Confirming...' : 'Confirm Delivery'}
+                          </Button>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
                 )}
               </CardContent>
             </Card>

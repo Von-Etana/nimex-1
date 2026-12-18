@@ -1,18 +1,21 @@
 import React, { useState, useEffect } from 'react';
-import { Package, Truck, AlertCircle, Upload, CheckCircle } from 'lucide-react';
+import { Package, Truck, AlertCircle, Upload, CheckCircle, RefreshCw } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Card, CardContent } from '../../components/ui/card';
 import { useAuth } from '../../contexts/AuthContext';
 import { FirestoreService } from '../../services/firestore.service';
 import { COLLECTIONS } from '../../lib/collections';
 import { deliveryService } from '../../services/deliveryService';
+import { giglService } from '../../services/giglService';
 import { getVendorPickupLocation } from '../../services/vendorLocationService';
 import { DEFAULT_CITY, DEFAULT_STATE } from '../../lib/locationDefaults';
 
 interface Order {
   id: string;
   order_number: string;
+  buyer_id?: string;
   buyer: {
+    id: string;
     full_name: string;
     email: string;
   };
@@ -105,6 +108,7 @@ export const DeliveryManagementScreen: React.FC = () => {
         return {
           ...order,
           buyer: {
+            id: order.buyer_id || order.user_id || '',
             full_name: buyer?.full_name || 'Unknown',
             email: buyer?.email || 'Unknown',
           },
@@ -162,7 +166,7 @@ export const DeliveryManagementScreen: React.FC = () => {
       const result = await deliveryService.createDelivery({
         orderId: order.id,
         vendorId: vendorData.id,
-        buyerId: order.buyer.id,
+        buyerId: order.buyer.id || order.buyer_id || '',
         pickupAddress: {
           fullName: vendorLocation?.businessName || vendorData.business_name || 'Vendor Store',
           email: vendorData.email || 'vendor@nimex.ng',
@@ -172,11 +176,11 @@ export const DeliveryManagementScreen: React.FC = () => {
           state: vendorLocation?.state || DEFAULT_STATE,
         },
         deliveryAddress: {
-          fullName: order.delivery_address?.fullName || order.delivery_address?.recipientName || 'Buyer',
-          email: order.delivery_address?.email || 'buyer@nimex.ng',
+          fullName: order.delivery_address?.full_name || order.delivery_address?.fullName || order.delivery_address?.recipientName || order.buyer?.full_name || 'Buyer',
+          email: order.delivery_address?.email || order.buyer?.email || 'buyer@nimex.ng',
           phone: order.delivery_address?.phone || '08000000000',
-          addressLine1: order.delivery_address?.addressLine1 || order.delivery_address?.streetAddress || 'Buyer Address',
-          addressLine2: order.delivery_address?.addressLine2 || '',
+          addressLine1: order.delivery_address?.address_line1 || order.delivery_address?.addressLine1 || order.delivery_address?.streetAddress || 'Buyer Address',
+          addressLine2: order.delivery_address?.address_line2 || order.delivery_address?.addressLine2 || '',
           city: order.delivery_address?.city || DEFAULT_CITY,
           state: order.delivery_address?.state || DEFAULT_STATE,
         },
@@ -362,6 +366,11 @@ export const DeliveryManagementScreen: React.FC = () => {
                                   .join(' ')}
                               </span>
                             </p>
+                            {delivery.gigl_waybill && (
+                              <p className="font-mono text-xs text-neutral-600 mb-1">
+                                GIGL Waybill: {delivery.gigl_waybill}
+                              </p>
+                            )}
                             {delivery.terminal_shipment_id && (
                               <p className="font-mono text-xs text-neutral-600 mb-1">
                                 Terminal: {delivery.terminal_shipment_id}
@@ -370,9 +379,10 @@ export const DeliveryManagementScreen: React.FC = () => {
                             {delivery.estimated_delivery_date && (
                               <p className="font-sans text-xs text-neutral-600">
                                 ETA:{' '}
-                                {new Date(
-                                  delivery.estimated_delivery_date
-                                ).toLocaleDateString('en-NG')}
+                                {/\d{4}/.test(delivery.estimated_delivery_date) &&
+                                !Number.isNaN(new Date(delivery.estimated_delivery_date).getTime())
+                                  ? new Date(delivery.estimated_delivery_date).toLocaleDateString('en-NG')
+                                  : delivery.estimated_delivery_date}
                               </p>
                             )}
                           </div>
@@ -389,6 +399,32 @@ export const DeliveryManagementScreen: React.FC = () => {
                             <Truck className="w-4 h-4 mr-2" />
                             {isProcessing ? 'Creating...' : 'Create Shipment'}
                           </Button>
+                        )}
+
+                        {delivery?.gigl_waybill && (
+                          <>
+                            <Button
+                              variant="outline"
+                              onClick={() => window.open(giglService.getTrackingUrl(delivery.gigl_waybill!), '_blank')}
+                            >
+                              <Truck className="w-4 h-4 mr-2" />
+                              Track GIGL
+                            </Button>
+                            <Button
+                              variant="outline"
+                              onClick={async () => {
+                                const res = await giglService.syncDeliveryStatus(delivery.id, delivery.gigl_waybill!);
+                                if (res?.success) {
+                                  await loadOrders();
+                                } else {
+                                  alert(res?.error || 'Could not sync GIGL status');
+                                }
+                              }}
+                            >
+                              <RefreshCw className="w-4 h-4 mr-2" />
+                              Sync Status
+                            </Button>
+                          </>
                         )}
 
                         {delivery?.terminal_tracking_url && (

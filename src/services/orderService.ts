@@ -166,6 +166,7 @@ class OrderService {
         data: {
           orderId,
           orderNumber,
+          totalAmount,
         },
       };
     } catch (error) {

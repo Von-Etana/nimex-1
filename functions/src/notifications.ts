@@ -2,7 +2,8 @@ import * as admin from 'firebase-admin';
 import { onDocumentCreated, onDocumentUpdated } from 'firebase-functions/v2/firestore';
 import axios from 'axios';
 
-const db = admin.firestore();
+const app = admin.apps.length ? admin.app() : admin.initializeApp();
+const db = app.firestore();
 
 /**
  * Send In-App Notification (saved to Firestore 'notifications' collection)
@@ -36,7 +37,7 @@ export async function createInAppNotification(
  * Send Push Notification to a user via Native Firebase Cloud Messaging (FCM)
  * with automatic fallback to Expo Push API for ExponentPushTokens.
  */
-async function sendPushNotification(userId: string, title: string, body: string, data: any = {}) {
+export async function sendPushNotification(userId: string, title: string, body: string, data: any = {}) {
   try {
     const profileSnap = await db.collection('profiles').doc(userId).get();
     const profile = profileSnap.data();
@@ -426,4 +427,119 @@ export const onChatMessageNotifyRecipient = onDocumentCreated('chat_messages/{me
 
   await createInAppNotification(recipientId, 'new_message', title, body, { chatId });
   await sendPushNotification(recipientId, title, body, { chatId, type: 'new_message' });
+});
+
+/**
+ * Notify all platform administrators (in-app + push)
+ */
+export async function notifyAdmins(
+  type: string,
+  title: string,
+  message: string,
+  data: Record<string, any> = {}
+) {
+  try {
+    const adminSnap = await db.collection('profiles').where('role', '==', 'admin').get();
+    if (adminSnap.empty) return;
+    await Promise.all(
+      adminSnap.docs.map(async (docSnap) => {
+        await createInAppNotification(docSnap.id, type, title, message, data);
+        await sendPushNotification(docSnap.id, title, message, { ...data, type });
+      })
+    );
+  } catch (err) {
+    console.error('Error notifying admins:', err);
+  }
+}
+
+/**
+ * Trigger: Update product & vendor ratings and notify vendor on new review
+ */
+export const onReviewCreatedUpdateRatingsAndNotify = onDocumentCreated('reviews/{reviewId}', async (event) => {
+  const review = event.data?.data();
+  if (!review) return;
+
+  const productId = review.product_id;
+  const vendorId = review.vendor_id;
+
+  if (productId) {
+    try {
+      const prodReviewsSnap = await db.collection('reviews').where('product_id', '==', productId).get();
+      if (!prodReviewsSnap.empty) {
+        const total = prodReviewsSnap.docs.reduce((sum, d) => sum + Number(d.data().rating || 0), 0);
+        const avg = Math.round((total / prodReviewsSnap.size) * 10) / 10;
+        await db.collection('products').doc(productId).update({
+          rating: avg,
+          reviews_count: prodReviewsSnap.size,
+          updated_at: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
+    } catch (err) {
+      console.error(`Failed to update product rating for ${productId}:`, err);
+    }
+  }
+
+  if (vendorId) {
+    try {
+      const vendorReviewsSnap = await db.collection('reviews').where('vendor_id', '==', vendorId).get();
+      if (!vendorReviewsSnap.empty) {
+        const total = vendorReviewsSnap.docs.reduce((sum, d) => sum + Number(d.data().rating || 0), 0);
+        const avg = Math.round((total / vendorReviewsSnap.size) * 10) / 10;
+        await db.collection('vendors').doc(vendorId).update({
+          rating: avg,
+          total_reviews: vendorReviewsSnap.size,
+          updated_at: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
+
+      const rating = Number(review.rating || 5);
+      const reviewerName = review.buyer_name || 'A buyer';
+      const title = `New ${rating}★ Review`;
+      const body = `${reviewerName} left a ${rating}-star review on your product.`;
+      await createInAppNotification(vendorId, 'new_review', title, body, {
+        productId,
+        reviewId: event.params.reviewId,
+        rating,
+      });
+      await sendPushNotification(vendorId, title, body, {
+        productId,
+        reviewId: event.params.reviewId,
+        type: 'new_review',
+      });
+    } catch (err) {
+      console.error(`Failed to update vendor rating / notify vendor ${vendorId}:`, err);
+    }
+  }
+});
+
+/**
+ * Trigger: Notify Admins on New Dispute
+ */
+export const onDisputeCreatedNotifyAdmin = onDocumentCreated('disputes/{disputeId}', async (event) => {
+  const dispute = event.data?.data();
+  if (!dispute) return;
+  const orderId = dispute.order_id || '';
+  const reason = dispute.reason || 'Order dispute opened';
+  await notifyAdmins(
+    'new_dispute',
+    'New Order Dispute Filed',
+    `Dispute opened for Order #${orderId}: ${reason}`,
+    { disputeId: event.params.disputeId, orderId }
+  );
+});
+
+/**
+ * Trigger: Notify Admins on New KYC Submission
+ */
+export const onKycCreatedNotifyAdmin = onDocumentCreated('kyc_submissions/{submissionId}', async (event) => {
+  const kyc = event.data?.data();
+  if (!kyc) return;
+  const userId = kyc.user_id || '';
+  const businessName = kyc.business_name || 'A vendor';
+  await notifyAdmins(
+    'new_kyc',
+    'New KYC Verification Submitted',
+    `${businessName} submitted KYC documents for review.`,
+    { submissionId: event.params.submissionId, userId }
+  );
 });

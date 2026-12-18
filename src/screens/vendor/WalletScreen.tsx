@@ -34,12 +34,14 @@ interface PayoutAccount {
 
 interface WalletTransaction {
   id: string;
-  type: 'credit' | 'debit' | 'withdrawal' | 'escrow_release' | 'order';
+  type: 'credit' | 'debit' | 'withdrawal' | 'escrow_release' | 'order' | 'sale' | 'payout';
   amount: number;
-  payment_status: string;
+  status?: string;
+  payment_status?: string;
   description: string;
-  created_at: string;
+  created_at: any;
   payment_reference?: string;
+  reference?: string;
 }
 
 interface EscrowTransaction {
@@ -403,9 +405,8 @@ export const WalletScreen: React.FC = () => {
         setSuccess('Withdrawal initiated successfully');
         setShowWithdrawModal(false);
         setWithdrawAmount('');
-        // Update balance locally (optimistic) or reload
-        // In a real app, listen for webhook, but here we can just deduct locally for UI
         setVendorData(prev => prev ? ({ ...prev, wallet_balance: prev.wallet_balance - amount }) : null);
+        await loadTransactions();
       } else {
         setError(formatServiceError(result.error, 'Withdrawal failed'));
       }
@@ -589,13 +590,15 @@ export const WalletScreen: React.FC = () => {
                         }`}>
                         {tx.type === 'withdrawal' || tx.type === 'debit' ? '-' : '+'}₦{tx.amount.toLocaleString()}
                       </p>
-                      <span className={`text-xs px-2 py-0.5 rounded-full ${tx.payment_status === 'paid' || tx.payment_status === 'successful'
+                      <span className={`text-xs px-2 py-0.5 rounded-full ${(tx.status || tx.payment_status) === 'paid' || (tx.status || tx.payment_status) === 'successful' || (tx.status || tx.payment_status) === 'completed'
                         ? 'bg-green-100 text-green-700'
-                        : tx.payment_status === 'pending'
+                        : (tx.status || tx.payment_status) === 'pending' || (tx.status || tx.payment_status) === 'processing'
                           ? 'bg-amber-100 text-amber-700'
-                          : 'bg-neutral-100 text-neutral-700'
+                          : (tx.status || tx.payment_status) === 'failed'
+                            ? 'bg-red-100 text-red-700'
+                            : 'bg-neutral-100 text-neutral-700'
                         }`}>
-                        {tx.payment_status}
+                        {tx.status || tx.payment_status || 'pending'}
                       </span>
                     </div>
                   </div>
@@ -885,18 +888,34 @@ export const WalletScreen: React.FC = () => {
                   <label className="font-sans text-sm text-neutral-700 mb-2 block">
                     Select Payout Account
                   </label>
-                  <select
-                    value={selectedAccountForWithdrawal}
-                    onChange={(e) => setSelectedAccountForWithdrawal(e.target.value)}
-                    className="w-full px-4 py-2 border border-neutral-300 rounded-lg font-sans text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  >
-                    <option value="">Select Account</option>
-                    {payoutAccounts.map(acc => (
-                      <option key={acc.id} value={acc.id}>
-                        {acc.bank_name} - {acc.account_number}
-                      </option>
-                    ))}
-                  </select>
+                  {payoutAccounts.length === 0 ? (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-900">
+                      No payout account added yet.{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowWithdrawModal(false);
+                          setShowAddAccount(true);
+                        }}
+                        className="font-semibold underline text-primary-700 hover:text-primary-800"
+                      >
+                        Add one now
+                      </button>
+                    </div>
+                  ) : (
+                    <select
+                      value={selectedAccountForWithdrawal}
+                      onChange={(e) => setSelectedAccountForWithdrawal(e.target.value)}
+                      className="w-full px-4 py-2 border border-neutral-300 rounded-lg font-sans text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                    >
+                      <option value="">Select Account</option>
+                      {payoutAccounts.map(acc => (
+                        <option key={acc.id} value={acc.id}>
+                          {acc.bank_name} - {acc.account_number}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
 
                 <div className="flex gap-3 pt-2">

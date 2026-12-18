@@ -1,6 +1,7 @@
 import * as functions from "firebase-functions";
 import axios, { AxiosInstance } from "axios";
 import * as admin from "firebase-admin";
+import { createInAppNotification, sendPushNotification, notifyAdmins } from "./notifications";
 
 // Use existing admin app or initialize
 const app = admin.apps.length ? admin.app() : admin.initializeApp();
@@ -176,6 +177,7 @@ export const verifyFlutterwavePayment = functions.https.onCall(
 
                             await orderRef.update({
                                 payment_status: "paid",
+                                status: orderData.status === "pending" ? "confirmed" : orderData.status,
                                 payment_reference: txRef,
                                 payment_method: "flutterwave",
                                 payment_date: admin.firestore.FieldValue.serverTimestamp(),
@@ -200,6 +202,65 @@ export const verifyFlutterwavePayment = functions.https.onCall(
                                     escrow_id: escrowRef.id,
                                     escrow_status: "held",
                                 });
+                            }
+
+                            // Decrement product stock atomically
+                            try {
+                                const itemsSnap = await db.collection("order_items")
+                                    .where("order_id", "==", orderId)
+                                    .get();
+                                if (!itemsSnap.empty) {
+                                    await db.runTransaction(async (transaction) => {
+                                        for (const itemDoc of itemsSnap.docs) {
+                                            const itemData = itemDoc.data();
+                                            const productRef = db.collection("products").doc(itemData.product_id);
+                                            const productDoc = await transaction.get(productRef);
+                                            if (!productDoc.exists) continue;
+                                            const currentStock = Number(productDoc.data()?.stock_quantity ?? productDoc.data()?.stockQuantity ?? 0);
+                                            const quantity = Number(itemData.quantity || 0);
+                                            const newStock = Math.max(0, currentStock - quantity);
+                                            transaction.update(productRef, {
+                                                stock_quantity: newStock,
+                                                stockQuantity: newStock,
+                                                updated_at: admin.firestore.FieldValue.serverTimestamp(),
+                                            });
+                                        }
+                                    });
+                                }
+                            } catch (stockError) {
+                                console.error("Failed to decrement stock in verifyFlutterwavePayment:", stockError);
+                            }
+
+                            // Notify Buyer & Vendor of confirmed payment
+                            const buyerId = orderData.buyer_id || orderData.user_id || callerUid;
+                            const orderNumber = orderData.order_number || orderId;
+                            await createInAppNotification(
+                                buyerId,
+                                "payment_success",
+                                "Payment Confirmed ✅",
+                                `Your payment of ₦${orderAmount.toLocaleString()} for Order #${orderNumber} was confirmed.`,
+                                { orderId, orderNumber, amount: orderAmount }
+                            );
+                            await sendPushNotification(
+                                buyerId,
+                                "Payment Confirmed ✅",
+                                `Your payment for Order #${orderNumber} was confirmed.`,
+                                { orderId, type: "payment_success" }
+                            );
+                            if (orderData.vendor_id) {
+                                await createInAppNotification(
+                                    orderData.vendor_id,
+                                    "order_confirmed",
+                                    "Paid Order Confirmed! 💰",
+                                    `Order #${orderNumber} (₦${orderAmount.toLocaleString()}) is paid and ready for fulfillment.`,
+                                    { orderId, orderNumber, amount: orderAmount }
+                                );
+                                await sendPushNotification(
+                                    orderData.vendor_id,
+                                    "Paid Order Confirmed! 💰",
+                                    `Order #${orderNumber} is paid and ready to ship.`,
+                                    { orderId, type: "order_confirmed" }
+                                );
                             }
                         }
 
@@ -451,6 +512,20 @@ export const requestFlutterwaveWithdrawal = functions.https.onCall(
                 });
             });
 
+            await createInAppNotification(
+                vendorId,
+                "withdrawal_requested",
+                "Withdrawal Request Submitted",
+                `Your withdrawal request for ₦${amount.toLocaleString()} is pending admin approval.`,
+                { payoutId: payoutDocId, reference: payoutReference, amount }
+            );
+            await notifyAdmins(
+                "withdrawal_request",
+                "New Vendor Withdrawal Request",
+                `A vendor requested a withdrawal of ₦${amount.toLocaleString()} (${bank_name || finalBankCode}).`,
+                { payoutId: payoutDocId, vendorId, amount }
+            );
+
             return {
                 success: true,
                 data: {
@@ -566,6 +641,20 @@ export const approveFlutterwaveWithdrawal = functions.https.onCall(
                 updated_at: admin.firestore.FieldValue.serverTimestamp()
             });
 
+            await createInAppNotification(
+                payoutData.vendor_id,
+                "withdrawal_approved",
+                "Withdrawal Approved ✅",
+                `Your withdrawal of ₦${Number(payoutData.amount).toLocaleString()} has been approved and is being processed.`,
+                { payoutId, reference: txData.reference, amount: payoutData.amount }
+            );
+            await sendPushNotification(
+                payoutData.vendor_id,
+                "Withdrawal Approved ✅",
+                `Your ₦${Number(payoutData.amount).toLocaleString()} payout is being processed.`,
+                { payoutId, type: "withdrawal_approved" }
+            );
+
             return {
                 success: true,
                 data: {
@@ -613,6 +702,19 @@ export const approveFlutterwaveWithdrawal = functions.https.onCall(
                         }
                     });
                     console.log(`Refunded ${payoutData.amount} to vendor ${payoutData.vendor_id} after failed transfer API call`);
+                    await createInAppNotification(
+                        payoutData.vendor_id,
+                        "withdrawal_failed",
+                        "Withdrawal Failed — Balance Refunded",
+                        `Your ₦${Number(payoutData.amount).toLocaleString()} payout failed and has been refunded to your wallet.`,
+                        { payoutId, amount: payoutData.amount }
+                    );
+                    await notifyAdmins(
+                        "withdrawal_failed",
+                        "Vendor Payout Transfer Failed",
+                        `Flutterwave transfer failed for payout ${payoutId} (₦${Number(payoutData.amount).toLocaleString()}). Vendor wallet refunded.`,
+                        { payoutId, vendorId: payoutData.vendor_id, amount: payoutData.amount }
+                    );
                 } catch (refundError) {
                     console.error("CRITICAL: Failed to refund vendor after approval API error:", refundError);
                 }
@@ -665,6 +767,7 @@ export const rejectFlutterwaveWithdrawal = functions.https.onCall(
         }
 
         try {
+            let rejectedPayoutData: any = null;
             await db.runTransaction(async (transaction) => {
                 const payoutRef = db.collection("payouts").doc(payoutId);
                 const payoutSnap = await transaction.get(payoutRef);
@@ -677,6 +780,7 @@ export const rejectFlutterwaveWithdrawal = functions.https.onCall(
                 if (!payoutData) {
                     throw new functions.https.HttpsError("not-found", "Payout request data is empty");
                 }
+                rejectedPayoutData = payoutData;
                 if (payoutData.status !== "pending") {
                     throw new functions.https.HttpsError(
                         "failed-precondition",
@@ -717,6 +821,22 @@ export const rejectFlutterwaveWithdrawal = functions.https.onCall(
                     });
                 }
             });
+
+            if (rejectedPayoutData?.vendor_id) {
+                await createInAppNotification(
+                    rejectedPayoutData.vendor_id,
+                    "withdrawal_rejected",
+                    "Withdrawal Rejected — Balance Refunded",
+                    `Your withdrawal of ₦${Number(rejectedPayoutData.amount).toLocaleString()} was rejected (${reason || "Rejected by admin"}) and refunded to your wallet.`,
+                    { payoutId, amount: rejectedPayoutData.amount, reason: reason || "" }
+                );
+                await sendPushNotification(
+                    rejectedPayoutData.vendor_id,
+                    "Withdrawal Rejected",
+                    `Your ₦${Number(rejectedPayoutData.amount).toLocaleString()} withdrawal was rejected and refunded.`,
+                    { payoutId, type: "withdrawal_rejected" }
+                );
+            }
 
             return { success: true };
         } catch (error: any) {

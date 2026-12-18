@@ -26,7 +26,16 @@ export const useSessionMonitor = () => {
     const unsubscribe = onIdTokenChanged(auth, async (currentUser) => {
       if (!currentUser && hadUser.current) {
         hadUser.current = false;
-        showWarningToast('Your session has expired. Please log in again.');
+        let isManual = false;
+        try {
+          isManual = sessionStorage.getItem('nimex_manual_signout') === '1';
+          sessionStorage.removeItem('nimex_manual_signout');
+        } catch {
+          // ignore
+        }
+        if (!isManual) {
+          showWarningToast('Your session has expired. Please log in again.');
+        }
       }
     });
 

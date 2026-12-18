@@ -5,6 +5,7 @@ import axios from "axios";
 import cors from "cors";
 import * as crypto from "crypto";
 import * as dotenv from "dotenv";
+import { createInAppNotification, sendPushNotification, notifyAdmins } from "./notifications";
 
 // Load environment variables
 dotenv.config();
@@ -432,6 +433,7 @@ async function handleOrderPayment(reference: string, amount: number, data: any) 
 
                 await orderRef.update({
                     payment_status: "paid",
+                    status: orderData?.status === "pending" ? "confirmed" : (orderData?.status || "confirmed"),
                     payment_reference: reference,
                     payment_method: paymentMethod,
                     payment_date: admin.firestore.FieldValue.serverTimestamp(),
@@ -510,6 +512,39 @@ async function handleOrderPayment(reference: string, amount: number, data: any) 
                 }
 
                 console.log(`Order ${orderId} marked as paid`);
+
+                const buyerId = orderData?.buyer_id || orderData?.user_id || metadata.buyer_id;
+                const orderNumber = orderData?.order_number || orderId;
+                if (buyerId) {
+                    await createInAppNotification(
+                        buyerId,
+                        "payment_success",
+                        "Payment Confirmed ✅",
+                        `Your payment of ₦${orderAmount.toLocaleString()} for Order #${orderNumber} was confirmed.`,
+                        { orderId, orderNumber, amount: orderAmount }
+                    );
+                    await sendPushNotification(
+                        buyerId,
+                        "Payment Confirmed ✅",
+                        `Your payment for Order #${orderNumber} was confirmed.`,
+                        { orderId, type: "payment_success" }
+                    );
+                }
+                if (orderData?.vendor_id) {
+                    await createInAppNotification(
+                        orderData.vendor_id,
+                        "order_confirmed",
+                        "Paid Order Confirmed! 💰",
+                        `Order #${orderNumber} (₦${orderAmount.toLocaleString()}) is paid and ready for fulfillment.`,
+                        { orderId, orderNumber, amount: orderAmount }
+                    );
+                    await sendPushNotification(
+                        orderData.vendor_id,
+                        "Paid Order Confirmed! 💰",
+                        `Order #${orderNumber} is paid and ready to ship.`,
+                        { orderId, type: "order_confirmed" }
+                    );
+                }
             }
         }
 
@@ -541,6 +576,7 @@ async function handleTransferSuccess(data: any) {
     const reference = data.reference;
     console.log(`Transfer successful: ${reference}`);
 
+    let completedPayout: any = null;
     await db.runTransaction(async (transaction) => {
         const payoutQuery = db.collection("payouts")
             .where("transfer_reference", "==", reference)
@@ -553,6 +589,7 @@ async function handleTransferSuccess(data: any) {
         }
 
         const payoutDoc = payoutSnap.docs[0];
+        completedPayout = { id: payoutDoc.id, ...payoutDoc.data() };
         
         // Update payout status to completed
         transaction.update(payoutDoc.ref, {
@@ -573,6 +610,22 @@ async function handleTransferSuccess(data: any) {
             });
         }
     });
+
+    if (completedPayout?.vendor_id) {
+        await createInAppNotification(
+            completedPayout.vendor_id,
+            "withdrawal_completed",
+            "Withdrawal Completed 💰",
+            `Your payout of ₦${Number(completedPayout.amount).toLocaleString()} has been sent to your bank account.`,
+            { payoutId: completedPayout.id, reference, amount: completedPayout.amount }
+        );
+        await sendPushNotification(
+            completedPayout.vendor_id,
+            "Withdrawal Completed 💰",
+            `₦${Number(completedPayout.amount).toLocaleString()} has been sent to your bank account.`,
+            { payoutId: completedPayout.id, type: "withdrawal_completed" }
+        );
+    }
 }
 
 /**
@@ -583,6 +636,7 @@ async function handleTransferFailed(data: any) {
     const reference = data.reference;
     console.error(`Transfer failed: ${reference}`, data);
 
+    let failedPayout: any = null;
     await db.runTransaction(async (transaction) => {
         // Update payout status
         const payoutQuery = db.collection("payouts")
@@ -602,6 +656,7 @@ async function handleTransferFailed(data: any) {
             console.log(`Payout ${payoutDoc.id} already marked as failed`);
             return;
         }
+        failedPayout = { id: payoutDoc.id, ...payoutData };
 
         // Refund the vendor's wallet balance
         const vendorRef = db.collection("vendors").doc(payoutData.vendor_id);
@@ -637,6 +692,22 @@ async function handleTransferFailed(data: any) {
         
         console.log(`Successfully refunded ${payoutData.amount} to vendor ${payoutData.vendor_id} due to failed transfer ${reference}`);
     });
+
+    if (failedPayout?.vendor_id) {
+        await createInAppNotification(
+            failedPayout.vendor_id,
+            "withdrawal_failed",
+            "Withdrawal Failed — Balance Refunded",
+            `Your ₦${Number(failedPayout.amount).toLocaleString()} payout failed and has been refunded to your wallet.`,
+            { payoutId: failedPayout.id, reference, amount: failedPayout.amount }
+        );
+        await notifyAdmins(
+            "withdrawal_failed",
+            "Vendor Payout Transfer Failed",
+            `Transfer ${reference} failed for vendor ${failedPayout.vendor_id} (₦${Number(failedPayout.amount).toLocaleString()}). Balance refunded.`,
+            { payoutId: failedPayout.id, vendorId: failedPayout.vendor_id, reference }
+        );
+    }
 }
 
 /**
@@ -831,7 +902,7 @@ export const releaseEscrow = functions.https.onRequest(async (req, res) => {
             const orderRef = db.collection("orders").doc(orderId);
             transaction.update(orderRef, {
                 escrow_status: "released",
-                status: "delivered", // Assuming release means delivered/completed
+                status: "completed",
                 updated_at: admin.firestore.FieldValue.serverTimestamp()
             });
 
@@ -969,7 +1040,7 @@ export const refundEscrow = functions.https.onRequest(async (req, res) => {
             // Update Order
             const orderRef = db.collection("orders").doc(orderId);
             transaction.update(orderRef, {
-                status: "cancelled",
+                status: "refunded",
                 payment_status: "refunded",
                 escrow_status: "refunded",
                 updated_at: admin.firestore.FieldValue.serverTimestamp()
@@ -1278,3 +1349,10 @@ export const markReferralCommissionPaid = referrals.markReferralCommissionPaid;
 // Export Account Deletion Functions
 import * as accountDeletion from './accountDeletion';
 export const deleteUserAccount = accountDeletion.deleteUserAccount;
+
+// Export Notification & Rating Triggers
+export {
+    onReviewCreatedUpdateRatingsAndNotify,
+    onDisputeCreatedNotifyAdmin,
+    onKycCreatedNotifyAdmin,
+} from './notifications';

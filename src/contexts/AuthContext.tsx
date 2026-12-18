@@ -398,6 +398,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
    */
   const signOut = async () => {
     try {
+      try {
+        sessionStorage.setItem('nimex_manual_signout', '1');
+      } catch {
+        // ignore storage errors
+      }
       // Clear local state first
       dispatch({ type: 'RESET' });
 

@@ -73,7 +73,7 @@ export const CheckoutScreen: React.FC = () => {
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string>('');
   const [deliveryType, setDeliveryType] = useState<'standard' | 'express' | 'same_day'>('standard');
-  const [deliveryCost, setDeliveryCost] = useState(() => getFallbackDeliveryCost('standard'));
+  const [deliveryCost, setDeliveryCost] = useState(0);
   const [deliveryCostError, setDeliveryCostError] = useState('');
   const [isCalculatingCost, setIsCalculatingCost] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -292,13 +292,8 @@ export const CheckoutScreen: React.FC = () => {
     }
 
     // If Flutterwave generated a secure hosted payment link, navigate directly to it
+    // (Cart is cleared on verified payment return in OrderTrackingScreen so cancelled/failed payments keep cart items)
     if (paymentResult.data?.link) {
-      localStorage.removeItem('nimex_cart');
-      try {
-        sessionStorage.removeItem('nimex_checkout_items');
-      } catch (e) {
-        // ignore
-      }
       window.location.href = paymentResult.data.link;
       return;
     } else {
@@ -342,6 +337,10 @@ export const CheckoutScreen: React.FC = () => {
           }
         },
         () => {
+          setPaymentError({
+            message: 'Payment was cancelled. Your order is saved — click Retry Payment to complete it.',
+            retryable: true,
+          });
           setIsProcessing(false);
         }
       );
@@ -979,7 +978,9 @@ export const CheckoutScreen: React.FC = () => {
                   </div>
                   <div className="flex justify-between font-sans text-neutral-700">
                     <span>Delivery Fee</span>
-                    {isCalculatingCost ? (
+                    {!selectedAddressId ? (
+                      <span className="text-sm text-neutral-500">Select address</span>
+                    ) : isCalculatingCost ? (
                       <span className="text-sm text-neutral-500">Calculating...</span>
                     ) : (
                       <span>₦{deliveryCost.toLocaleString()}</span>

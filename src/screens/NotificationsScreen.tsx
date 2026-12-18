@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Bell, Package, MessageCircle, DollarSign, AlertCircle, CheckCircle } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Bell, Package, MessageCircle, DollarSign, AlertCircle, CheckCircle, Truck, Star, ShieldAlert } from 'lucide-react';
 import { Card, CardContent } from '../components/ui/card';
 import { useAuth } from '../contexts/AuthContext';
 import { FirestoreService } from '../services/firestore.service';
@@ -9,16 +10,38 @@ import { db } from '../lib/firebase.config';
 
 interface Notification {
   id: string;
-  type: 'order' | 'message' | 'payment' | 'system';
+  type: string;
   title: string;
   message: string;
   is_read: boolean;
-  created_at: string;
+  created_at: any;
   link?: string;
+  data?: Record<string, any>;
+}
+
+function formatNotificationDate(value: any): string {
+  if (!value) return '';
+  let date: Date | null = null;
+  if (typeof value?.toDate === 'function') {
+    date = value.toDate();
+  } else if (typeof value?.seconds === 'number') {
+    date = new Date(value.seconds * 1000);
+  } else {
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.getTime())) date = parsed;
+  }
+  if (!date || Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString('en-NG', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 export const NotificationsScreen: React.FC = () => {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
+  const navigate = useNavigate();
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
@@ -82,18 +105,41 @@ export const NotificationsScreen: React.FC = () => {
   };
 
   const getIcon = (type: string) => {
-    switch (type) {
-      case 'order':
-        return <Package className="w-5 h-5 text-blue-600" />;
-      case 'message':
-        return <MessageCircle className="w-5 h-5 text-green-600" />;
-      case 'payment':
-        return <DollarSign className="w-5 h-5 text-yellow-600" />;
-      case 'system':
-        return <AlertCircle className="w-5 h-5 text-purple-600" />;
-      default:
-        return <Bell className="w-5 h-5 text-neutral-600" />;
+    if (type.includes('shipped') || type.includes('delivery')) {
+      return <Truck className="w-5 h-5 text-purple-600" />;
     }
+    if (type.includes('order')) {
+      return <Package className="w-5 h-5 text-blue-600" />;
+    }
+    if (type.includes('message')) {
+      return <MessageCircle className="w-5 h-5 text-green-600" />;
+    }
+    if (type.includes('payment') || type.includes('escrow') || type.includes('withdrawal')) {
+      return <DollarSign className="w-5 h-5 text-amber-600" />;
+    }
+    if (type.includes('review')) {
+      return <Star className="w-5 h-5 text-yellow-500" />;
+    }
+    if (type.includes('dispute') || type.includes('kyc') || type === 'system') {
+      return <ShieldAlert className="w-5 h-5 text-red-600" />;
+    }
+    return <Bell className="w-5 h-5 text-neutral-600" />;
+  };
+
+  const getDestination = (notification: Notification): string | null => {
+    if (notification.link) return notification.link;
+    const data = notification.data || {};
+    if (data.orderId) {
+      return profile?.role === 'vendor' ? `/vendor/orders/${data.orderId}` : `/orders/${data.orderId}`;
+    }
+    if (data.payoutId) {
+      return profile?.role === 'admin' ? '/admin/withdrawals' : '/vendor/wallet';
+    }
+    if (data.disputeId) return '/admin/disputes';
+    if (data.submissionId) return '/admin/kyc';
+    if (data.productId) return `/product/${data.productId}`;
+    if (data.chatId) return profile?.role === 'vendor' ? '/vendor/messages' : '/chat';
+    return null;
   };
 
   const filteredNotifications = notifications.filter((n) =>
@@ -180,8 +226,9 @@ export const NotificationsScreen: React.FC = () => {
                   if (!notification.is_read) {
                     markAsRead(notification.id);
                   }
-                  if (notification.link) {
-                    window.location.href = notification.link;
+                  const dest = getDestination(notification);
+                  if (dest) {
+                    navigate(dest);
                   }
                 }}
               >
@@ -203,12 +250,7 @@ export const NotificationsScreen: React.FC = () => {
                         {notification.message}
                       </p>
                       <p className="font-sans text-xs text-neutral-500">
-                        {new Date(notification.created_at).toLocaleString('en-NG', {
-                          month: 'short',
-                          day: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                        {formatNotificationDate(notification.created_at)}
                       </p>
                     </div>
                   </div>

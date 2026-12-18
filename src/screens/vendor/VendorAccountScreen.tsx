@@ -49,8 +49,50 @@ interface PayoutMethod {
   details: string;
   isPrimary: boolean;
   bank_name?: string;
+  bank_code?: string;
   account_number?: string;
   account_name?: string;
+}
+
+const NIGERIAN_BANK_CODES: Record<string, string> = {
+  'access bank': '044',
+  'citibank': '023',
+  'diamond bank': '063',
+  'ecobank': '050',
+  'fidelity bank': '070',
+  'first bank': '011',
+  'first city monument bank': '214',
+  'fcmb': '214',
+  'guaranty trust bank': '058',
+  'gtbank': '058',
+  'gtb': '058',
+  'heritage bank': '030',
+  'keystone bank': '082',
+  'kuda': '50211',
+  'kuda bank': '50211',
+  'moniepoint': '50515',
+  'opay': '999992',
+  'palmpay': '999991',
+  'polaris bank': '076',
+  'providus bank': '101',
+  'stanbic ibtc': '221',
+  'standard chartered': '068',
+  'sterling bank': '232',
+  'union bank': '032',
+  'united bank for africa': '033',
+  'uba': '033',
+  'unity bank': '215',
+  'wema bank': '035',
+  'zenith bank': '057',
+};
+
+function resolveBankCode(bankName?: string): string {
+  const key = (bankName || '').toLowerCase().trim();
+  if (NIGERIAN_BANK_CODES[key]) return NIGERIAN_BANK_CODES[key];
+  for (const [name, code] of Object.entries(NIGERIAN_BANK_CODES)) {
+    if (key.includes(name)) return code;
+  }
+  return '';
 }
 
 interface BankAccountDetails {
@@ -267,6 +309,7 @@ export const VendorAccountScreen: React.FC = () => {
               details: `${newPayoutMethod.bankName} - ${newPayoutMethod.accountNumber}`,
               isPrimary: newPayoutMethod.isPrimary,
               bank_name: newPayoutMethod.bankName,
+              bank_code: resolveBankCode(newPayoutMethod.bankName),
               account_number: newPayoutMethod.accountNumber,
               account_name: newPayoutMethod.accountName
             };
@@ -281,6 +324,7 @@ export const VendorAccountScreen: React.FC = () => {
           details: `${newPayoutMethod.bankName} - ${newPayoutMethod.accountNumber}`,
           isPrimary: newPayoutMethod.isPrimary || payoutMethods.length === 0,
           bank_name: newPayoutMethod.bankName,
+          bank_code: resolveBankCode(newPayoutMethod.bankName),
           account_number: newPayoutMethod.accountNumber,
           account_name: newPayoutMethod.accountName
         };
@@ -383,10 +427,14 @@ export const VendorAccountScreen: React.FC = () => {
       const payoutId = `PAY-${Date.now()}`;
       const transactionId = `TX-${Date.now()}`;
 
+      const bankCode = selectedMethod.bank_code || resolveBankCode(selectedMethod.bank_name);
+      if (!bankCode) {
+        throw new Error('Could not resolve bank code for this payout method. Please use a standard Nigerian bank name or withdraw from the Wallet page.');
+      }
       const withdrawResult = await flutterwaveService.transferToVendor(
         vendor.id,
         amount,
-        (selectedMethod as any).bank_code || '',
+        bankCode,
         selectedMethod.account_number || '',
         `Withdrawal to ${selectedMethod.details}`,
         selectedMethod.bank_name || 'Bank'
