@@ -308,7 +308,7 @@ export const onOrderStatusUpdateNotifyBuyer = onDocumentUpdated('orders/{orderId
       await createInAppNotification(vendorId, 'escrow_released', vendorTitle, vendorBody, { orderId, orderNumber });
       await sendPushNotification(vendorId, vendorTitle, vendorBody, { orderId, type: 'order_status', status: newStatus });
 
-      // Release Escrow & Credit Vendor Wallet
+      // Release Escrow & Credit Vendor Wallet atomically and idempotently
       try {
         const escrowSnap = await db.collection('escrow_transactions')
           .where('order_id', '==', orderId)
@@ -316,51 +316,64 @@ export const onOrderStatusUpdateNotifyBuyer = onDocumentUpdated('orders/{orderId
           .get();
 
         if (!escrowSnap.empty) {
-          const escrowDoc = escrowSnap.docs[0];
-          const escrowData = escrowDoc.data();
-          const vendorAmount = Number(escrowData.vendor_amount || (escrowData.total_amount * 0.95));
+          const escrowRef = escrowSnap.docs[0].ref;
+          const vendorRef = db.collection('vendors').doc(vendorId);
 
-          await escrowDoc.ref.update({
-            status: 'released',
-            is_frozen: false,
-            released_at: admin.firestore.FieldValue.serverTimestamp(),
-            updated_at: admin.firestore.FieldValue.serverTimestamp(),
-          });
+          const releasedAmount = await db.runTransaction(async (t) => {
+            const freshEscrow = await t.get(escrowRef);
+            if (!freshEscrow.exists) return 0;
 
-          // Credit vendor wallet
-          const walletRef = db.collection('wallets').doc(vendorId);
-          await db.runTransaction(async (t) => {
-            const wDoc = await t.get(walletRef);
-            if (wDoc.exists) {
-              t.update(walletRef, {
-                balance: admin.firestore.FieldValue.increment(vendorAmount),
-                total_earned: admin.firestore.FieldValue.increment(vendorAmount),
-                updated_at: admin.firestore.FieldValue.serverTimestamp(),
-              });
-            } else {
-              t.set(walletRef, {
-                user_id: vendorId,
-                balance: vendorAmount,
-                total_earned: vendorAmount,
-                created_at: admin.firestore.FieldValue.serverTimestamp(),
-                updated_at: admin.firestore.FieldValue.serverTimestamp(),
-              });
+            const escrowData = freshEscrow.data()!;
+            if (escrowData.status !== 'held') {
+              console.log(`Escrow for order ${orderId} is already '${escrowData.status}', skipping duplicate release.`);
+              return 0;
             }
 
-            // Log wallet transaction
+            const vendorDoc = await t.get(vendorRef);
+            if (!vendorDoc.exists) {
+              console.warn(`Vendor ${vendorId} not found when releasing escrow for order ${orderId}`);
+              return 0;
+            }
+
+            const vendorAmount = Number(escrowData.vendor_amount || (Number(escrowData.total_amount || escrowData.amount || 0) * 0.95));
+            const currentBalance = Number(vendorDoc.data()?.wallet_balance || 0);
+
+            t.update(escrowRef, {
+              status: 'released',
+              is_frozen: false,
+              released_at: admin.firestore.FieldValue.serverTimestamp(),
+              updated_at: admin.firestore.FieldValue.serverTimestamp(),
+            });
+
+            t.update(vendorRef, {
+              wallet_balance: currentBalance + vendorAmount,
+              updated_at: admin.firestore.FieldValue.serverTimestamp(),
+            });
+
+            t.update(db.collection('orders').doc(orderId), {
+              escrow_status: 'released',
+              updated_at: admin.firestore.FieldValue.serverTimestamp(),
+            });
+
             const txRef = db.collection('wallet_transactions').doc();
             t.set(txRef, {
+              vendor_id: vendorId,
               user_id: vendorId,
               order_id: orderId,
               amount: vendorAmount,
-              type: 'escrow_payout',
+              type: 'credit',
+              category: 'escrow_payout',
               description: `Escrow payout for Order #${orderNumber}`,
               status: 'completed',
               created_at: admin.firestore.FieldValue.serverTimestamp(),
             });
+
+            return vendorAmount;
           });
 
-          console.log(`Successfully credited vendor ${vendorId} ₦${vendorAmount} for completed order ${orderId}`);
+          if (releasedAmount > 0) {
+            console.log(`Successfully credited vendor ${vendorId} ₦${releasedAmount} for completed order ${orderId}`);
+          }
         }
       } catch (e) {
         console.error(`Failed to release escrow and credit wallet for order ${orderId}:`, e);

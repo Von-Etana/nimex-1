@@ -40,12 +40,24 @@ function getFlwClient(): AxiosInstance {
     });
 }
 
+function requireAuth(request: any): string {
+    const uid = request?.auth?.uid;
+    if (!uid) {
+        throw new functions.https.HttpsError(
+            "unauthenticated",
+            "Authentication is required to access payment services."
+        );
+    }
+    return uid;
+}
+
 // ─── 1. Initialize Payment ──────────────────────────────────────────────────
 
 export const initializeFlutterwavePayment = functions.https.onCall(
     async (request: any) => {
 
 
+        requireAuth(request);
         const data = request.data || request;
         const { email, amount, tx_ref, redirect_url, customer, metadata } = data;
 
@@ -83,7 +95,7 @@ export const initializeFlutterwavePayment = functions.https.onCall(
                 customizations: {
                     title: "NIMEX Payments",
                     description: "Payment for items in cart",
-                    logo: "https://st2.depositphotos.com/4403291/7418/v/450/depositphotos_74189661-stock-illustration-online-shop-log.jpg",
+                    logo: "https://nimex.ng/logo.png",
                 },
             });
 
@@ -110,6 +122,7 @@ export const verifyFlutterwavePayment = functions.https.onCall(
     async (request: any) => {
 
 
+        const callerUid = requireAuth(request);
         const data = request.data || request;
         const { transaction_id } = data;
 
@@ -127,6 +140,86 @@ export const verifyFlutterwavePayment = functions.https.onCall(
             );
 
             const txData = response.data.data;
+
+            if (txData?.status === "successful") {
+                const meta = txData.meta || {};
+                const txRef = txData.tx_ref;
+                const amount = Number(txData.amount || 0);
+                const rawIds: string[] = [];
+                if (typeof meta.order_ids === "string" && meta.order_ids.trim()) {
+                    rawIds.push(...meta.order_ids.split(",").map((s: string) => s.trim()).filter(Boolean));
+                } else if (Array.isArray(meta.order_ids)) {
+                    rawIds.push(...meta.order_ids.map((s: any) => String(s).trim()).filter(Boolean));
+                }
+                if (typeof meta.order_id === "string" && meta.order_id.trim()) {
+                    rawIds.push(meta.order_id.trim());
+                }
+                const orderIds = Array.from(new Set(rawIds));
+
+                if (orderIds.length > 0 && txRef) {
+                    const existingTx = await db.collection("payment_transactions")
+                        .where("payment_reference", "==", txRef)
+                        .where("type", "==", "order")
+                        .limit(1)
+                        .get();
+
+                    if (existingTx.empty) {
+                        for (const orderId of orderIds) {
+                            const orderRef = db.collection("orders").doc(orderId);
+                            const orderDoc = await orderRef.get();
+                            if (!orderDoc.exists) continue;
+
+                            const orderData = orderDoc.data()!;
+                            const orderAmount = orderIds.length > 1 && Number(orderData.total_amount) > 0
+                                ? Number(orderData.total_amount)
+                                : amount;
+
+                            await orderRef.update({
+                                payment_status: "paid",
+                                payment_reference: txRef,
+                                payment_method: "flutterwave",
+                                payment_date: admin.firestore.FieldValue.serverTimestamp(),
+                                updated_at: admin.firestore.FieldValue.serverTimestamp(),
+                            });
+
+                            if (!orderData.escrow_id) {
+                                const escrowRef = await db.collection("escrow_transactions").add({
+                                    order_id: orderId,
+                                    buyer_id: orderData.buyer_id || orderData.user_id || callerUid,
+                                    vendor_id: orderData.vendor_id,
+                                    total_amount: orderAmount,
+                                    amount: orderAmount,
+                                    platform_fee: Math.round(orderAmount * 0.05 * 100) / 100,
+                                    vendor_amount: Math.round(orderAmount * 0.95 * 100) / 100,
+                                    status: "held",
+                                    held_at: admin.firestore.FieldValue.serverTimestamp(),
+                                    created_at: admin.firestore.FieldValue.serverTimestamp(),
+                                });
+
+                                await orderRef.update({
+                                    escrow_id: escrowRef.id,
+                                    escrow_status: "held",
+                                });
+                            }
+                        }
+
+                        await db.collection("payment_transactions").add({
+                            amount,
+                            payment_status: "paid",
+                            payment_method: "flutterwave",
+                            payment_reference: txRef,
+                            created_at: admin.firestore.FieldValue.serverTimestamp(),
+                            order_id: orderIds[0],
+                            order_ids: orderIds,
+                            buyer_id: callerUid,
+                            type: "order",
+                            description: `Order Payment - ${orderIds.join(", ")}`,
+                            customer_email: txData.customer?.email || "",
+                        });
+                    }
+                }
+            }
+
             return {
                 success: txData.status === "successful",
                 data: {
@@ -155,6 +248,7 @@ export const createFlutterwaveVirtualAccount = functions.https.onCall(
     async (request: any) => {
 
 
+        requireAuth(request);
         const data = request.data || request;
         const {
             email,
@@ -214,6 +308,7 @@ export const createFlutterwaveSubaccount = functions.https.onCall(
     async (request: any) => {
 
 
+        requireAuth(request);
         const data = request.data || request;
         const {
             business_name,
@@ -643,6 +738,7 @@ export const getFlutterwaveBankList = functions.https.onCall(
     async (request: any) => {
 
 
+        requireAuth(request);
         const data = request.data || request;
         const country = data?.country || "NG";
 
@@ -672,6 +768,7 @@ export const resolveFlutterwaveAccount = functions.https.onCall(
     async (request: any) => {
 
 
+        requireAuth(request);
         const data = request.data || request;
         const { account_number, account_bank } = data;
 

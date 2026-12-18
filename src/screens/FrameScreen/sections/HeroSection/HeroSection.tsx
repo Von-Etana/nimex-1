@@ -222,7 +222,7 @@ export const HeroSection = (): JSX.Element => {
   };
 
   return (
-    <section className="flex flex-col w-full bg-neutral-50">
+    <section className="flex flex-col w-full bg-neutral-50 overflow-x-hidden">
       {/* Hero Banner (Full Screen Background Layout) */}
       <div className="relative w-full min-h-[85vh] flex items-center justify-center overflow-hidden">
         {/* Background Image with Overlay */}
@@ -322,8 +322,8 @@ export const HeroSection = (): JSX.Element => {
           </div>
           
           {/* Become a Vendor CTA (Green Theme Button) */}
-          <div className="mt-12 animate-slide-up-fade stagger-5">
-            <Button onClick={() => navigate('/vendor/register')} className="bg-primary-500 hover:bg-primary-600 text-white font-bold rounded-full px-8 py-6 text-lg shadow-xl border border-primary-400 transition-all cursor-pointer">
+          <div className="mt-12 animate-slide-up-fade stagger-5 w-full flex justify-center px-2">
+            <Button onClick={() => navigate('/vendor/register')} className="max-w-full whitespace-normal h-auto bg-primary-500 hover:bg-primary-600 text-white font-bold rounded-full px-5 py-4 sm:px-8 sm:py-6 text-sm sm:text-lg shadow-xl border border-primary-400 transition-all cursor-pointer text-center">
               Want to sell your products? Become a Vendor
             </Button>
           </div>

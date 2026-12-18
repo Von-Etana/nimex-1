@@ -3,6 +3,7 @@ import { Card, CardContent } from '../../components/ui/card';
 import { Button } from '../../components/ui/button';
 import { Search, Eye, Shield, Clock, CheckCircle, XCircle, Loader2 } from 'lucide-react';
 import { FirestoreService } from '../../services/firestore.service';
+import { orderService } from '../../services/orderService';
 import { logger } from '../../lib/logger';
 
 interface EscrowTransaction {
@@ -133,15 +134,26 @@ export const AdminEscrowScreen: React.FC = () => {
   const handleReleaseEscrow = async (transactionId: string) => {
     if (!releaseReason.trim()) return;
 
+    const targetTx = escrowTransactions.find((t) => t.id === transactionId);
+    if (!targetTx?.order_id) {
+      logger.error('Missing order_id for escrow transaction', transactionId);
+      return;
+    }
+
     try {
       setActionLoading(transactionId);
       logger.info(`Releasing escrow for transaction: ${transactionId}`);
 
-      await FirestoreService.updateDocument('escrow_transactions', transactionId, {
-        status: 'released',
-        released_at: new Date().toISOString(),
-        release_reason: releaseReason.trim()
+      const result = await orderService.releaseEscrow({
+        orderId: targetTx.order_id,
+        releaseType: 'admin_override',
+        releaseBy: 'admin',
+        notes: releaseReason.trim(),
       });
+
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to release escrow');
+      }
 
       // Update local state
       setEscrowTransactions(transactions =>

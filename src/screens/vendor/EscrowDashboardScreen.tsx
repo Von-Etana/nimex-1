@@ -49,14 +49,16 @@ export const EscrowDashboardScreen: React.FC = () => {
     setLoading(true);
 
     try {
-      // Get vendor ID
-      const vendors = await FirestoreService.getDocuments<any>(COLLECTIONS.VENDORS, {
-        filters: [{ field: 'user_id', operator: '==', value: user.uid }],
-        limitCount: 1
-      });
-
-      if (vendors.length === 0) return;
-      const vendorData = vendors[0];
+      // Get vendor ID (try direct doc ID first, then query by user_id)
+      let vendorData = await FirestoreService.getDocument<any>(COLLECTIONS.VENDORS, user.uid);
+      if (!vendorData) {
+        const vendors = await FirestoreService.getDocuments<any>(COLLECTIONS.VENDORS, {
+          filters: [{ field: 'user_id', operator: '==', value: user.uid }],
+          limitCount: 1
+        });
+        if (vendors.length === 0) return;
+        vendorData = vendors[0];
+      }
 
       // Build filters for escrow transactions
       const filters: any[] = [{ field: 'vendor_id', operator: '==', value: vendorData.id }];
@@ -64,11 +66,19 @@ export const EscrowDashboardScreen: React.FC = () => {
         filters.push({ field: 'status', operator: '==', value: activeFilter });
       }
 
-      // Fetch escrow transactions
+      // Fetch escrow transactions (order by created_at which all backend escrows set)
       const transactionsData = await FirestoreService.getDocuments<any>(COLLECTIONS.ESCROW_TRANSACTIONS, {
         filters,
-        orderBy: { field: 'held_at', direction: 'desc' }
+        orderBy: { field: 'created_at', direction: 'desc' }
       });
+
+      const toIso = (val: any): string | undefined => {
+        if (!val) return undefined;
+        if (typeof val === 'string') return val;
+        if (typeof val?.toDate === 'function') return val.toDate().toISOString();
+        if (typeof val?.seconds === 'number') return new Date(val.seconds * 1000).toISOString();
+        return undefined;
+      };
 
       // Manual joins for related data
       const enrichedTransactions = await Promise.all(transactionsData.map(async (t) => {
@@ -82,12 +92,12 @@ export const EscrowDashboardScreen: React.FC = () => {
           id: t.id,
           order_number: order?.order_number || 'N/A',
           buyer_name: buyer?.full_name || 'Unknown',
-          amount: t.amount,
-          vendor_amount: t.vendor_amount,
-          platform_fee: t.platform_fee,
+          amount: Number(t.total_amount ?? t.amount ?? 0),
+          vendor_amount: Number(t.vendor_amount ?? 0),
+          platform_fee: Number(t.platform_fee ?? 0),
           status: t.status,
-          held_at: t.held_at,
-          released_at: t.released_at,
+          held_at: toIso(t.held_at) || toIso(t.created_at) || new Date().toISOString(),
+          released_at: toIso(t.released_at),
           delivery_status: delivery?.delivery_status,
         };
       }));
@@ -102,21 +112,24 @@ export const EscrowDashboardScreen: React.FC = () => {
       if (allTransactions) {
         const totalHeld = allTransactions
           .filter((t) => t.status === 'held')
-          .reduce((sum, t) => sum + t.vendor_amount, 0);
+          .reduce((sum, t) => sum + Number(t.vendor_amount ?? 0), 0);
 
         const totalReleased = allTransactions
           .filter((t) => t.status === 'released')
-          .reduce((sum, t) => sum + t.vendor_amount, 0);
+          .reduce((sum, t) => sum + Number(t.vendor_amount ?? 0), 0);
 
         const releasedTransactions = allTransactions.filter(
-          (t) => t.status === 'released' && t.held_at && t.released_at
+          (t) => t.status === 'released' && (t.held_at || t.created_at) && t.released_at
         );
 
         const averageReleaseTime =
           releasedTransactions.length > 0
             ? releasedTransactions.reduce((sum, t) => {
-              const heldDate = new Date(t.held_at).getTime();
-              const releasedDate = new Date(t.released_at!).getTime();
+              const heldIso = toIso(t.held_at) || toIso(t.created_at);
+              const releasedIso = toIso(t.released_at);
+              if (!heldIso || !releasedIso) return sum;
+              const heldDate = new Date(heldIso).getTime();
+              const releasedDate = new Date(releasedIso).getTime();
               return sum + (releasedDate - heldDate) / (1000 * 60 * 60 * 24);
             }, 0) / releasedTransactions.length
             : 0;

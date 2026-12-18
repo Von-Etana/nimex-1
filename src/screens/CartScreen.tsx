@@ -94,8 +94,7 @@ export const CartScreen: React.FC = () => {
   }, {} as Record<string, { vendor_id: string; vendor_name: string; items: CartItem[] }>);
 
   const subtotal = cartItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-  const shippingFee = Object.keys(groupedByVendor).length * 2000;
-  const total = subtotal + shippingFee;
+  const total = subtotal;
 
   if (cartItems.length === 0) {
     return (
@@ -207,10 +206,10 @@ export const CartScreen: React.FC = () => {
                   </div>
                   <div className="flex justify-between font-sans text-neutral-700">
                     <span>Shipping Fee</span>
-                    <span>₦{shippingFee.toLocaleString()}</span>
+                    <span className="text-sm text-neutral-500">Calculated at checkout</span>
                   </div>
                   <div className="pt-3 border-t border-neutral-200 flex justify-between font-heading font-bold text-lg text-neutral-900">
-                    <span>Total</span>
+                    <span>Estimated Subtotal</span>
                     <span className="text-primary-500">₦{total.toLocaleString()}</span>
                   </div>
                 </div>

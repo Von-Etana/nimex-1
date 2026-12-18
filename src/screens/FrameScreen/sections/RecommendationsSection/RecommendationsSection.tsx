@@ -60,18 +60,43 @@ export const RecommendationsSection = (): JSX.Element => {
     fetchData();
   }, []);
 
+  const transformProduct = (p: any) => ({
+    id: p.id,
+    name: p.title || p.name || 'Untitled Product',
+    price: p.price || 0,
+    originalPrice: p.compare_at_price && p.compare_at_price > (p.price || 0) ? p.compare_at_price : undefined,
+    image: p.image_url || (Array.isArray(p.images) && p.images[0]) || '/placeholder.png',
+    images: Array.isArray(p.images) ? p.images : [],
+    vendor: p.vendor_name || 'Vendor',
+    vendorId: p.vendor_id || '',
+    rating: p.rating || 0,
+    reviews: p.reviews_count || 0,
+    category: p.category_name || 'General',
+    inStock: (p.stock_quantity ?? p.stockQuantity ?? 1) > 0,
+    discount: p.compare_at_price && p.compare_at_price > p.price
+      ? Math.min(100, Math.max(0, Math.round(((p.compare_at_price - p.price) / p.compare_at_price) * 100)))
+      : undefined,
+    tags: p.tags || [],
+    video_url: p.video_url,
+    location: p.location,
+    isVerified: p.is_verified || false
+  });
+
   const fetchData = async () => {
     try {
       setLoading(true);
 
       // Fetch Trending Products
       const trending = await recommendationService.getTrendingProducts(4);
-      console.log('DEBUG: Trending products fetched:', trending.length, trending);
-      setTrendingProducts(trending);
+      setTrendingProducts(
+        (trending || []).map((item) => ({
+          ...item,
+          product: transformProduct(item.product),
+        }))
+      );
 
       // Fetch Top Vendors
       const vendors = await recommendationService.getTopVendors(4);
-      console.log('DEBUG: Top vendors fetched:', vendors.length, vendors);
       setTopVendors(vendors);
 
       // Fetch Fresh Recommendations (New Arrivals)
@@ -82,39 +107,12 @@ export const RecommendationsSection = (): JSX.Element => {
         limitCount: 20  // Fetch more to filter from
       });
 
-      console.log('DEBUG: All products fetched:', allProducts?.length, allProducts);
-
       // Filter for active products: is_active=true OR status='active'
       const activeProducts = (allProducts || [])
         .filter(p => p.is_active === true || p.status === 'active')
         .slice(0, 4);
 
-      console.log('DEBUG: Active products after filter:', activeProducts.length, activeProducts);
-
-      // Transform products to match ProductCard interface
-      const transformedProducts = activeProducts.map(p => ({
-        id: p.id,
-        name: p.title || p.name || 'Untitled Product',
-        price: p.price || 0,
-        originalPrice: p.compare_at_price || undefined,
-        image: p.image_url || (p.images && p.images[0]) || '/placeholder.png',
-        images: p.images || [],
-        vendor: p.vendor_name || 'Vendor',
-        vendorId: p.vendor_id || '',
-        rating: p.rating || 0,
-        reviews: p.reviews_count || 0,
-        category: p.category_name || 'General',
-        inStock: (p.stock_quantity || 0) > 0,
-        discount: p.compare_at_price && p.compare_at_price > p.price
-            ? Math.min(100, Math.max(0, Math.round(((p.compare_at_price - p.price) / p.compare_at_price) * 100)))
-            : undefined,
-        tags: p.tags || [],
-        video_url: p.video_url,
-        location: p.location,
-        isVerified: p.is_verified || false
-      }));
-
-      setFreshRecommendations(transformedProducts);
+      setFreshRecommendations(activeProducts.map(transformProduct));
 
     } catch (error) {
       console.error("Error fetching recommendations:", error);
@@ -280,7 +278,7 @@ export const RecommendationsSection = (): JSX.Element => {
 
           <div className="mt-6 text-center md:text-left">
             <p className="font-sans font-normal text-[#171a1f] text-sm opacity-60">
-              © 2025 NIMEX. All rights reserved.
+              © {new Date().getFullYear()} NIMEX. All rights reserved.
             </p>
           </div>
         </div>

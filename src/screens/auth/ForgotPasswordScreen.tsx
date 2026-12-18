@@ -197,7 +197,7 @@ export const ForgotPasswordScreen: React.FC = () => {
                     <div className="mt-8 pt-8 border-t border-neutral-100">
                         <p className="font-sans text-sm text-neutral-500 text-center">
                             Need help?{' '}
-                            <Link to="/support" className="text-primary-500 hover:underline">
+                            <Link to="/contact" className="text-primary-500 hover:underline">
                                 Contact Support
                             </Link>
                         </p>

@@ -178,7 +178,28 @@ export const MarketerEarningsScreen: React.FC = () => {
                     <Button
                         variant="outline"
                         className="flex items-center gap-2"
-                        onClick={() => alert('Export feature coming soon!')}
+                        onClick={() => {
+                            const rows = [
+                                ['ID', 'Vendor', 'Amount (NGN)', 'Status', 'Date'],
+                                ...filteredReferrals.map((r: any) => [
+                                    r.id || '',
+                                    (r.vendor_name || r.vendor_id || '').replace(/,/g, ' '),
+                                    String(r.commission_amount ?? 0),
+                                    r.status || '',
+                                    r.created_at?.toDate ? r.created_at.toDate().toISOString() : String(r.created_at || ''),
+                                ]),
+                            ];
+                            const csv = rows.map((row) => row.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+                            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                            const url = URL.createObjectURL(blob);
+                            const link = document.createElement('a');
+                            link.href = url;
+                            link.download = `nimex-marketer-earnings-${new Date().toISOString().slice(0, 10)}.csv`;
+                            document.body.appendChild(link);
+                            link.click();
+                            document.body.removeChild(link);
+                            URL.revokeObjectURL(url);
+                        }}
                     >
                         <Download className="w-4 h-4" />
                         Export

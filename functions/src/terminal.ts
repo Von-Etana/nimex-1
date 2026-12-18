@@ -122,7 +122,7 @@ const extractAxiosErrorMessage = (error: unknown): string => {
  * Falls back to mock data when TERMINAL_SECRET_KEY is not configured.
  */
 export const getTerminalRates = functions.https.onCall(terminalOptions, async (request) => {
-    requireAuthenticatedUser(request.auth);
+    requireAuthenticatedUser(request);
     const data = request.data || request;
     const { pickup_address, delivery_address, parcels } = data;
 
@@ -294,7 +294,7 @@ export const getTerminalRates = functions.https.onCall(terminalOptions, async (r
  * Finalise a shipment by booking it with the chosen rate.
  */
 export const createTerminalShipment = functions.https.onCall(terminalOptions, async (request) => {
-    requireAuthenticatedUser(request.auth);
+    requireAuthenticatedUser(request);
     const data = request.data || request;
     const { shipmentId, rateId } = data;
 
@@ -390,7 +390,7 @@ export const createTerminalShipment = functions.https.onCall(terminalOptions, as
  * Validates required fields before forwarding to Terminal Africa.
  */
 export const quickTerminalShipment = functions.https.onCall(terminalOptions, async (request) => {
-    requireAuthenticatedUser(request.auth);
+    requireAuthenticatedUser(request);
     const data = request.data || request;
 
     // ── Input validation ───────────────────────────────────────────────────────
@@ -449,7 +449,7 @@ export const quickTerminalShipment = functions.https.onCall(terminalOptions, asy
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const trackTerminalShipment = functions.https.onCall(terminalOptions, async (request) => {
-    requireAuthenticatedUser(request.auth);
+    requireAuthenticatedUser(request);
     const data = request.data || request;
     const { shipmentId } = data;
 
@@ -522,7 +522,7 @@ export const trackTerminalShipment = functions.https.onCall(terminalOptions, asy
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const getTerminalCarriers = functions.https.onCall(terminalOptions, async (request) => {
-    requireAuthenticatedUser(request.auth);
+    requireAuthenticatedUser(request);
     const { secretKey } = getTerminalConfig();
 
     // ── Mock mode ──────────────────────────────────────────────────────────────

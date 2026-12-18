@@ -253,11 +253,14 @@ export const CheckoutScreen: React.FC = () => {
     }
   };
 
-  const initializeOrderPayment = async (orderIds: string[]) => {
+  const initializeOrderPayment = async (orderIds: string[], validatedTotalAmount?: number) => {
     if (!user) return;
 
     const subtotal = cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
-    const totalAmount = subtotal + deliveryCost;
+    const totalAmount =
+      typeof validatedTotalAmount === 'number' && validatedTotalAmount > 0
+        ? validatedTotalAmount
+        : subtotal + deliveryCost;
 
     await flutterwaveService.loadFlutterwaveScript();
 
@@ -463,8 +466,13 @@ export const CheckoutScreen: React.FC = () => {
         throw new Error('No order data returned');
       }
 
+      const validatedTotal = orderResults.reduce(
+        (sum, r) => sum + (Number((r.data as any)?.totalAmount ?? (r.data as any)?.total_amount) || 0),
+        0
+      );
+
       setPendingOrderIds(createdOrderIds);
-      await initializeOrderPayment(createdOrderIds);
+      await initializeOrderPayment(createdOrderIds, validatedTotal > 0 ? validatedTotal : undefined);
     } catch (err) {
       console.error('Checkout error:', err);
       if (createdOrderIds.length > 0) {
@@ -902,7 +910,11 @@ export const CheckoutScreen: React.FC = () => {
                             <CheckCircle className="w-5 h-5 text-primary-600 ml-auto mb-1" />
                           )}
                           <p className="font-sans text-sm font-medium text-primary-600">
-                            {isCalculatingCost ? 'Calculating...' : `₦${(option.type === deliveryType ? deliveryCost : getFallbackDeliveryCost(option.type)).toLocaleString()}`}
+                            {!selectedAddressId
+                              ? 'Select address'
+                              : option.type === deliveryType
+                                ? (isCalculatingCost ? 'Calculating...' : `₦${deliveryCost.toLocaleString()}`)
+                                : 'Click for GIGL rate'}
                           </p>
                         </div>
                       </div>

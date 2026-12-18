@@ -52,6 +52,21 @@ class GIGLService {
       return { success: false, error: error?.message || 'Failed to create GIGL shipment' };
     }
   }
+
+  async syncDeliveryStatus(deliveryId: string, waybill: string) {
+    try {
+      const fn = httpsCallable<{ deliveryId: string; waybill: string }, any>(functions, 'syncGiglDeliveryStatus');
+      const response = await fn({ deliveryId, waybill });
+      return response.data;
+    } catch (error: any) {
+      logger.error('Failed to sync GIGL delivery status:', error);
+      return { success: false, error: error?.message || 'Failed to sync GIGL delivery status' };
+    }
+  }
+
+  getTrackingUrl(waybill: string): string {
+    return waybill ? `https://giglogistics.com/track?waybill=${encodeURIComponent(waybill)}` : '';
+  }
 }
 
 export const giglService = new GIGLService();

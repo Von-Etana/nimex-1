@@ -129,7 +129,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                                 <span className="font-heading font-bold text-neutral-900 text-lg">
                                     ₦{product.price.toLocaleString()}
                                 </span>
-                                {product.originalPrice && (
+                                {product.originalPrice && product.originalPrice > product.price && (
                                     <span className="text-sm text-neutral-400 line-through">
                                         ₦{product.originalPrice.toLocaleString()}
                                     </span>
@@ -289,7 +289,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                     <span className="font-heading font-bold text-neutral-900 text-lg">
                         ₦{product.price.toLocaleString()}
                     </span>
-                    {product.originalPrice && (
+                    {product.originalPrice && product.originalPrice > product.price && (
                         <span className="font-sans text-sm text-neutral-400 line-through">
                             ₦{product.originalPrice.toLocaleString()}
                         </span>

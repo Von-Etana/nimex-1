@@ -11,6 +11,10 @@ import {
   X,
   ShieldCheck,
   ArrowUpRight,
+  AlertTriangle,
+  Lock,
+  LifeBuoy,
+  LogOut,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -25,7 +29,12 @@ export const AdminLayout: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { profile, hasPermission } = useAuth();
+  const { profile, hasPermission, signOut } = useAuth();
+
+  const handleSignOut = async () => {
+    await signOut();
+    navigate('/login');
+  };
 
   const menuItems: MenuItem[] = [
     {
@@ -80,6 +89,23 @@ export const AdminLayout: React.FC = () => {
       label: 'Commissions',
       path: '/admin/commissions',
       permission: 'marketers.commissions',
+    },
+    {
+      icon: Lock,
+      label: 'Escrow',
+      path: '/admin/escrow',
+      permission: 'finance.transactions',
+    },
+    {
+      icon: AlertTriangle,
+      label: 'Disputes',
+      path: '/admin/disputes',
+      permission: 'finance.transactions',
+    },
+    {
+      icon: LifeBuoy,
+      label: 'Support',
+      path: '/admin/support',
     },
   ];
 
@@ -170,6 +196,16 @@ export const AdminLayout: React.FC = () => {
               })}
             </ul>
           </nav>
+
+          <div className="p-4 border-t border-neutral-200">
+            <button
+              onClick={handleSignOut}
+              className="w-full flex items-center gap-3 px-4 py-3 rounded-lg font-sans text-sm text-red-600 hover:bg-red-50 transition-colors"
+            >
+              <LogOut className="w-5 h-5 flex-shrink-0" />
+              <span>Sign Out</span>
+            </button>
+          </div>
 
         </div>
       </aside>

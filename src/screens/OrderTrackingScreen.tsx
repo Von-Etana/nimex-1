@@ -109,12 +109,16 @@ export const OrderTrackingScreen: React.FC = () => {
           if (verifyRef) {
             const verifyResult = await flutterwaveService.verifyPayment(verifyRef);
             if (verifyResult.success) {
-              await orderService.updateOrderPaymentStatus(orderId, 'paid', verifyRef, 'flutterwave');
-              orderData = {
-                ...orderData,
-                payment_status: 'paid',
-                status: 'confirmed',
-              };
+              // Backend verifyFlutterwavePayment updates order payment_status and creates escrow server-side
+              const refreshedOrder = await FirestoreService.getDocument<any>(COLLECTIONS.ORDERS, orderId);
+              if (refreshedOrder) {
+                orderData = refreshedOrder;
+              } else {
+                orderData = {
+                  ...orderData,
+                  payment_status: 'paid',
+                };
+              }
               localStorage.removeItem('nimex_cart');
               try {
                 sessionStorage.removeItem('nimex_checkout_items');
@@ -231,7 +235,9 @@ export const OrderTrackingScreen: React.FC = () => {
   };
 
   const canConfirmDelivery =
-    delivery?.delivery_status === 'delivered' && !delivery.actual_delivery_date;
+    (delivery?.delivery_status === 'delivered' || order?.status === 'delivered') &&
+    order?.status !== 'completed' &&
+    (!escrow || escrow.status === 'held');
 
   if (loading) {
     return (

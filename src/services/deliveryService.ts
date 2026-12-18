@@ -135,7 +135,7 @@ class DeliveryService {
           data: {
             deliveryId,
             trackingNumber,
-            trackingUrl: '',
+            trackingUrl: giglService.getTrackingUrl(trackingNumber),
             estimatedDeliveryDate: request.deliveryType === 'same_day' ? '1 Day' : request.deliveryType === 'express' ? '1-2 Days' : '3-5 Days',
           },
         };
@@ -467,8 +467,30 @@ class DeliveryService {
           deliveryType,
         });
         const amount = Number(result?.data?.amount);
-        if (result?.success && Number.isFinite(amount)) return { success: true, cost: amount };
-        throw new Error(result?.error || 'Unable to calculate GIGL delivery cost');
+        if (result?.success && Number.isFinite(amount) && amount > 0) {
+          return { success: true, cost: amount };
+        }
+        // Fallback to local delivery zones when GIGL pricing is unavailable
+        logger.warn('GIGL pricing unavailable, falling back to local delivery zones:', result?.error);
+        const zones = await FirestoreService.getDocuments(COLLECTIONS.DELIVERY_ZONES, {
+          filters: [
+            { field: 'state', operator: '==', value: deliveryState },
+            { field: 'is_active', operator: '==', value: true }
+          ],
+          limitCount: 1
+        });
+        if (zones.length > 0) {
+          const zone: any = zones[0];
+          let cost = zone.base_rate + zone.per_kg_rate * weight;
+          if (deliveryType === 'express') {
+            cost *= zone.express_multiplier;
+          } else if (deliveryType === 'same_day') {
+            cost *= zone.same_day_multiplier;
+          }
+          return { success: true, cost: Math.round(cost) };
+        }
+        const defaultCost = deliveryType === 'same_day' ? 5000 : deliveryType === 'express' ? 3500 : 2000;
+        return { success: true, cost: defaultCost };
       }
 
       const ratesResult = await terminalService.getRates({

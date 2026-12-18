@@ -301,7 +301,7 @@
             ]
         },
         {
-            "collectionGroup": "referrals",
+            "collectionGroup": "vendor_referrals",
             "queryScope": "COLLECTION",
             "fields": [
                 {
@@ -315,11 +315,109 @@
             ]
         },
         {
-            "collectionGroup": "marketer_commissions",
+            "collectionGroup": "marketer_referrals",
             "queryScope": "COLLECTION",
             "fields": [
                 {
                     "fieldPath": "marketer_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "created_at",
+                    "order": "DESCENDING"
+                }
+            ]
+        },
+        {
+            "collectionGroup": "escrow_transactions",
+            "queryScope": "COLLECTION",
+            "fields": [
+                {
+                    "fieldPath": "vendor_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "created_at",
+                    "order": "DESCENDING"
+                }
+            ]
+        },
+        {
+            "collectionGroup": "wallet_transactions",
+            "queryScope": "COLLECTION",
+            "fields": [
+                {
+                    "fieldPath": "vendor_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "created_at",
+                    "order": "DESCENDING"
+                }
+            ]
+        },
+        {
+            "collectionGroup": "chat_conversations",
+            "queryScope": "COLLECTION",
+            "fields": [
+                {
+                    "fieldPath": "buyer_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "last_message_at",
+                    "order": "DESCENDING"
+                }
+            ]
+        },
+        {
+            "collectionGroup": "chat_conversations",
+            "queryScope": "COLLECTION",
+            "fields": [
+                {
+                    "fieldPath": "vendor_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "last_message_at",
+                    "order": "DESCENDING"
+                }
+            ]
+        },
+        {
+            "collectionGroup": "delivery_status_history",
+            "queryScope": "COLLECTION",
+            "fields": [
+                {
+                    "fieldPath": "delivery_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "created_at",
+                    "order": "DESCENDING"
+                }
+            ]
+        },
+        {
+            "collectionGroup": "addresses",
+            "queryScope": "COLLECTION",
+            "fields": [
+                {
+                    "fieldPath": "user_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "is_default",
+                    "order": "DESCENDING"
+                }
+            ]
+        },
+        {
+            "collectionGroup": "support_tickets",
+            "queryScope": "COLLECTION",
+            "fields": [
+                {
+                    "fieldPath": "user_id",
                     "order": "ASCENDING"
                 },
                 {

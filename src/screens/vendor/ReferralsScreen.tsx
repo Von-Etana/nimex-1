@@ -40,17 +40,23 @@ export const ReferralsScreen: React.FC = () => {
   }, [user]);
 
   const loadReferralData = async () => {
-    if (!user) return;
+    if (!user) {
+      setLoading(false);
+      return;
+    }
 
     try {
-      // Get vendor ID - use the same pattern as CreateProductScreen.tsx
-      const vendors = await FirestoreService.getDocuments<any>(COLLECTIONS.VENDORS, {
-        filters: [{ field: 'user_id', operator: '==', value: user.uid }],
-        limitCount: 1
-      });
+      // Try direct vendor doc ID first, then fall back to user_id query
+      let vendor = await FirestoreService.getDocument<any>(COLLECTIONS.VENDORS, user.uid);
+      if (!vendor) {
+        const vendors = await FirestoreService.getDocuments<any>(COLLECTIONS.VENDORS, {
+          filters: [{ field: 'user_id', operator: '==', value: user.uid }],
+          limitCount: 1
+        });
+        vendor = vendors[0] || null;
+      }
 
-      if (vendors.length > 0) {
-        const vendor = vendors[0];
+      if (vendor) {
         setVendorId(vendor.id);
         setReferralCode(vendor.referral_code || '');
 

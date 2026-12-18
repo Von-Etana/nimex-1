@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Save, Eye, EyeOff } from 'lucide-react';
 import { IconButton } from '../../components/ui/icon-button';
@@ -8,20 +8,61 @@ import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { Switch } from '../../components/ui/switch';
 import { useToast } from '../../contexts/ToastContext';
+import { FirestoreService } from '../../services/firestore.service';
 
 export const AdminSettingsDetailScreen: React.FC = () => {
     const { section } = useParams<{ section: string }>();
     const navigate = useNavigate();
     const { toast } = useToast();
     const [loading, setLoading] = useState(false);
+    const [savedData, setSavedData] = useState<Record<string, any> | null>(null);
+    const formRef = useRef<HTMLFormElement>(null);
+
+    useEffect(() => {
+        if (!section) return;
+        let active = true;
+        FirestoreService.getDocument<Record<string, any>>('platform_settings', section)
+            .then((doc) => {
+                if (active && doc) {
+                    setSavedData(doc);
+                }
+            })
+            .catch((err) => console.error('Failed to load settings:', err));
+        return () => { active = false; };
+    }, [section]);
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (!section) return;
         setLoading(true);
-        // Simulate API call
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        setLoading(false);
-        toast.success('Settings saved successfully');
+        try {
+            const payload: Record<string, any> = { ...(savedData || {}) };
+            if (formRef.current) {
+                const inputs = formRef.current.querySelectorAll('input, select, textarea');
+                inputs.forEach((el, idx) => {
+                    const input = el as HTMLInputElement;
+                    const key = input.name || input.id || `field_${idx}`;
+                    if (input.type === 'checkbox') {
+                        payload[key] = input.checked;
+                    } else if (input.type !== 'password' || input.value) {
+                        payload[key] = input.value;
+                    }
+                });
+                const switches = formRef.current.querySelectorAll('[role="switch"]');
+                switches.forEach((sw, idx) => {
+                    payload[`switch_${idx}`] = sw.getAttribute('aria-checked') === 'true';
+                });
+            }
+            payload.updated_at = new Date().toISOString();
+            await FirestoreService.setDocument('platform_settings', section, payload);
+            setSavedData(payload);
+            toast.success('Settings saved to Firestore');
+        } catch (err) {
+            console.error('Failed to save settings:', err);
+            toast.error('Failed to save settings');
+        } finally {
+            setLoading(false);
+        }
     };
 
     const renderContent = () => {
@@ -73,7 +114,7 @@ export const AdminSettingsDetailScreen: React.FC = () => {
                 </Button>
             </div>
 
-            <form onSubmit={handleSave}>
+            <form ref={formRef} onSubmit={handleSave}>
                 {renderContent()}
             </form>
         </div>

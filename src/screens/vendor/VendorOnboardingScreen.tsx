@@ -157,6 +157,12 @@ export const VendorOnboardingScreen: React.FC = () => {
     return () => clearTimeout(timeoutId);
   }, [profileData, currentStep, selectedSubscription, draftInitialized, DRAFT_STORAGE_KEY]);
 
+  // Notification helper (declared before handleClearDraft to avoid TDZ ReferenceError)
+  const showNotification = useCallback((type: NotificationState['type'], message: string) => {
+    setNotification({ type, message, visible: true });
+    setTimeout(() => setNotification(prev => ({ ...prev, visible: false })), 5000);
+  }, []);
+
   const handleClearDraft = useCallback(() => {
     try {
       localStorage.removeItem(DRAFT_STORAGE_KEY);
@@ -241,12 +247,6 @@ export const VendorOnboardingScreen: React.FC = () => {
       setShowMarketSuggestions(false);
     };
   }, [currentStep]);
-
-  // Notification helper
-  const showNotification = useCallback((type: NotificationState['type'], message: string) => {
-    setNotification({ type, message, visible: true });
-    setTimeout(() => setNotification(prev => ({ ...prev, visible: false })), 5000);
-  }, []);
 
   // Form validation - memoized to prevent infinite re-renders
   const { isStepValid, stepErrors } = React.useMemo(() => {

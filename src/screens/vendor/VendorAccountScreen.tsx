@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { FirestoreService } from '../../services/firestore.service';
+import { flutterwaveService } from '../../services/flutterwaveService';
 import { COLLECTIONS } from '../../lib/collections';
 import { updatePassword } from 'firebase/auth';
 import { auth } from '../../lib/firebase.config';
@@ -382,48 +383,22 @@ export const VendorAccountScreen: React.FC = () => {
       const payoutId = `PAY-${Date.now()}`;
       const transactionId = `TX-${Date.now()}`;
 
-      await FirestoreService.runTransaction(async (transaction) => {
-        // 1. Create Payout Record
-        // Note: runTransaction in FirestoreService expects a function that uses the transaction object,
-        // but currently FirestoreService.runTransaction implementation might need direct DB access or specific handling.
-        // However, the provided FirestoreService.runTransaction just wraps runTransaction(db, fn).
-        // Inside the function, we need to use transaction.set(), transaction.update(), etc.
-        // But FirestoreService methods like setDocument don't take a transaction object.
-        // I should probably use FirestoreService.batchWrite if possible, but that's not atomic for reads (balance check).
-        // Since I already checked balance in state, it's "okay" but not race-condition proof.
-        // For now, I'll use sequential operations as a simplified migration, or I need to expose transaction support in FirestoreService methods.
-        // Given the constraints, I'll use sequential operations but wrapped in a try-catch to attempt rollback if needed (manual rollback is hard).
-        // Better: Update FirestoreService to support transactions properly or just use the raw SDK here?
-        // I'll use sequential operations for now as it's easier to migrate without changing service architecture too much.
-        // Real production apps should use transactions.
+      const withdrawResult = await flutterwaveService.transferToVendor(
+        vendor.id,
+        amount,
+        (selectedMethod as any).bank_code || '',
+        selectedMethod.account_number || '',
+        `Withdrawal to ${selectedMethod.details}`,
+        selectedMethod.bank_name || 'Bank'
+      );
 
-        // Create Payout
-        await FirestoreService.setDocument(COLLECTIONS.PAYOUTS, payoutId, {
-          vendor_id: vendor.id,
-          amount: amount,
-          bank_name: selectedMethod.bank_name || 'Bank',
-          account_number: selectedMethod.account_number || '0000',
-          account_name: selectedMethod.account_name || 'Vendor',
-          status: 'pending',
-          reference: payoutId
-        });
-
-        // Create Wallet Transaction
-        await FirestoreService.setDocument(COLLECTIONS.WALLET_TRANSACTIONS, transactionId, {
-          vendor_id: vendor.id,
-          type: 'payout',
-          amount: -amount,
-          balance_after: (vendor.wallet_balance || 0) - amount,
-          description: `Withdrawal to ${selectedMethod.details}`,
-          status: 'pending',
-          reference: payoutId
-        });
-
-        // Update Vendor Balance
-        await FirestoreService.updateDocument(COLLECTIONS.VENDORS, vendor.id, {
-          wallet_balance: (vendor.wallet_balance || 0) - amount
-        });
-      });
+      if (!withdrawResult.success) {
+        const msg =
+          typeof withdrawResult.error === 'string'
+            ? withdrawResult.error
+            : withdrawResult.error?.message || 'Withdrawal request failed';
+        throw new Error(msg);
+      }
 
       // Success
       alert('Withdrawal request submitted successfully!');

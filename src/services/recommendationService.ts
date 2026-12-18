@@ -86,14 +86,14 @@ class RecommendationService {
         p.status === 'active' || p.is_active === true
       );
 
-      // Sort by view_count client-side
+      // Sort by views_count (with legacy view_count fallback) client-side
       const sortedProducts = activeProducts
-        .sort((a, b) => (b.view_count || 0) - (a.view_count || 0))
+        .sort((a, b) => (b.views_count || b.view_count || 0) - (a.views_count || a.view_count || 0))
         .slice(0, limit);
 
       return sortedProducts.map(product => ({
         product,
-        score: Math.min((product.view_count || 0) / 100, 1), // Normalize score
+        score: Math.min((product.views_count || product.view_count || 0) / 100, 1), // Normalize score
         reason: 'Trending this week'
       }));
 

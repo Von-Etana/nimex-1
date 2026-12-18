@@ -162,29 +162,19 @@ export const AdminDisputesScreen: React.FC = () => {
 
       // 1. Process escrow release or refund if financial outcome
       if (resolutionOutcome === 'refund_buyer' && selectedDispute.order_id) {
-        try {
-          await orderService.refundEscrow(selectedDispute.order_id, resolution.trim());
-        } catch (apiErr) {
-          logger.warn('orderService.refundEscrow API error, falling back to direct Firestore update', apiErr);
-          await FirestoreService.updateDocument(COLLECTIONS.ORDERS, selectedDispute.order_id, {
-            status: 'refunded',
-            dispute_status: 'resolved_refunded'
-          });
+        const refundResult = await orderService.refundEscrow(selectedDispute.order_id, resolution.trim());
+        if (!refundResult.success) {
+          throw new Error(refundResult.error || 'Failed to refund escrow');
         }
       } else if (resolutionOutcome === 'release_vendor' && selectedDispute.order_id) {
-        try {
-          await orderService.releaseEscrow({
-            orderId: selectedDispute.order_id,
-            releaseType: 'dispute_resolution',
-            releaseBy: user?.uid || 'admin',
-            notes: resolution.trim()
-          });
-        } catch (apiErr) {
-          logger.warn('orderService.releaseEscrow API error, falling back to direct Firestore update', apiErr);
-          await FirestoreService.updateDocument(COLLECTIONS.ORDERS, selectedDispute.order_id, {
-            status: 'completed',
-            dispute_status: 'resolved_released'
-          });
+        const releaseResult = await orderService.releaseEscrow({
+          orderId: selectedDispute.order_id,
+          releaseType: 'dispute_resolution',
+          releaseBy: user?.uid || 'admin',
+          notes: resolution.trim()
+        });
+        if (!releaseResult.success) {
+          throw new Error(releaseResult.error || 'Failed to release escrow');
         }
       }
 

@@ -79,15 +79,24 @@ export const ProductSearchScreen: React.FC = () => {
     const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
     if (!apiKey) return;
 
-    if (!window.google) {
-      const script = document.createElement('script');
-      script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=places`;
-      script.async = true;
-      script.onload = () => initializeMap();
-      document.head.appendChild(script);
-    } else {
+    if (window.google?.maps) {
       initializeMap();
+      return;
     }
+
+    const existingScript = document.querySelector<HTMLScriptElement>(
+      'script[src*="maps.googleapis.com/maps/api/js"]'
+    );
+    if (existingScript) {
+      existingScript.addEventListener('load', initializeMap, { once: true });
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=places`;
+    script.async = true;
+    script.onload = () => initializeMap();
+    document.head.appendChild(script);
   }, []);
 
   // Update products when filters change

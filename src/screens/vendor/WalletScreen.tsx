@@ -75,26 +75,34 @@ export const WalletScreen: React.FC = () => {
   });
 
   useEffect(() => {
-    if (user && profile?.role === 'vendor') {
+    if (user && (profile?.role === 'vendor' || profile?.role === 'admin')) {
       loadVendorData();
       loadPayoutAccounts();
       loadTransactions();
       loadPendingEscrow();
+    } else if (user && profile) {
+      setLoading(false);
     }
   }, [user, profile]);
 
   const loadVendorData = async () => {
-    if (!user) return;
+    if (!user) {
+      setLoading(false);
+      return;
+    }
 
     try {
-      // Get vendor ID - use the same pattern as CreateProductScreen.tsx
-      const vendors = await FirestoreService.getDocuments<VendorData>(COLLECTIONS.VENDORS, {
-        filters: [{ field: 'user_id', operator: '==', value: user.uid }],
-        limitCount: 1
-      });
+      let vendor = await FirestoreService.getDocument<VendorData>(COLLECTIONS.VENDORS, user.uid);
+      if (!vendor) {
+        const vendors = await FirestoreService.getDocuments<VendorData>(COLLECTIONS.VENDORS, {
+          filters: [{ field: 'user_id', operator: '==', value: user.uid }],
+          limitCount: 1
+        });
+        vendor = vendors[0] || null;
+      }
 
-      if (vendors.length > 0) {
-        setVendorData(vendors[0]);
+      if (vendor) {
+        setVendorData(vendor);
       }
     } catch (err) {
       console.error('Error loading vendor data:', err);
@@ -136,8 +144,8 @@ export const WalletScreen: React.FC = () => {
 
     setIsLoadingTransactions(true);
     try {
-      // Fetch transactions for this vendor
-      const txData = await FirestoreService.getDocuments<WalletTransaction>('payment_transactions', {
+      // Fetch wallet transactions for this vendor
+      const txData = await FirestoreService.getDocuments<WalletTransaction>(COLLECTIONS.WALLET_TRANSACTIONS, {
         filters: [{ field: 'vendor_id', operator: '==', value: user.uid }],
         orderByField: 'created_at',
         orderByDirection: 'desc',
@@ -178,8 +186,22 @@ export const WalletScreen: React.FC = () => {
     }
   };
 
+  const formatServiceError = (err: unknown, fallback: string): string => {
+    if (typeof err === 'string' && err) return err;
+    if (err && typeof err === 'object' && 'message' in err && typeof (err as any).message === 'string') {
+      return (err as any).message;
+    }
+    return fallback;
+  };
+
   const handleCreateWallet = async () => {
     if (!vendorData || !user?.email) return;
+
+    const defaultAccount = payoutAccounts.find((a) => a.is_default) || payoutAccounts[0];
+    if (!defaultAccount?.account_number || !defaultAccount?.bank_code) {
+      setError('Please add a payout bank account first before activating your Flutterwave subaccount wallet.');
+      return;
+    }
 
     setIsCreatingWallet(true);
     setError('');
@@ -190,13 +212,15 @@ export const WalletScreen: React.FC = () => {
         business_name: vendorData.business_name,
         email: user.email,
         phone: profile?.phone || '',
+        bank_code: defaultAccount.bank_code,
+        account_number: defaultAccount.account_number,
       });
 
       if (result.success && result.data) {
         setSuccess('Wallet created successfully!');
         await loadVendorData();
       } else {
-        setError(result.error || 'Failed to create wallet');
+        setError(formatServiceError(result.error, 'Failed to create wallet'));
       }
     } catch (err) {
       setError('An error occurred while creating wallet');
@@ -208,6 +232,12 @@ export const WalletScreen: React.FC = () => {
   const handleCreateVirtualAccount = async () => {
     if (!vendorData || !user?.email) return;
 
+    const bvnInput = window.prompt('Enter your 11-digit BVN (required by CBN for dedicated virtual accounts):')?.trim();
+    if (!bvnInput || !/^\d{11}$/.test(bvnInput)) {
+      setError('A valid 11-digit BVN is required to create a dedicated virtual account.');
+      return;
+    }
+
     setIsCreatingVirtualAccount(true);
     setError('');
     setSuccess('');
@@ -217,13 +247,14 @@ export const WalletScreen: React.FC = () => {
         email: user.email,
         business_name: vendorData.business_name,
         phone: profile?.phone,
+        bvn: bvnInput,
       });
 
       if (result.success && result.data) {
         setSuccess('Virtual account created successfully!');
         await loadVendorData(); // Reload to get updated virtual account details
       } else {
-        setError(result.error || 'Failed to create virtual account');
+        setError(formatServiceError(result.error, 'Failed to create virtual account'));
       }
     } catch (err) {
       setError('An error occurred while creating virtual account');
@@ -376,7 +407,7 @@ export const WalletScreen: React.FC = () => {
         // In a real app, listen for webhook, but here we can just deduct locally for UI
         setVendorData(prev => prev ? ({ ...prev, wallet_balance: prev.wallet_balance - amount }) : null);
       } else {
-        setError(result.error || 'Withdrawal failed');
+        setError(formatServiceError(result.error, 'Withdrawal failed'));
       }
     } catch (err) {
       setError('An error occurred during withdrawal');

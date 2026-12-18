@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { FirestoreService } from '../services/firestore.service';
+import { auth } from '../lib/firebase.config';
 import { where, orderBy, limit, QueryConstraint } from 'firebase/firestore';
 import { logger } from '../lib/logger';
 import { TABLES, COLUMNS } from '../services/constants';
@@ -66,21 +67,23 @@ export const VendorsScreen: React.FC = () => {
       setVendorsLoading(true);
       logger.info('Loading vendors for buyers dashboard');
 
-      // Fetch vendors who have completed onboarding (business_name is not empty)
-      const vendorsData = await FirestoreService.getDocuments<any>(COLLECTIONS.VENDORS, [
-        where(COLUMNS.VENDORS.IS_ACTIVE, '==', true),
-        where(COLUMNS.VENDORS.BUSINESS_NAME, '!=', ''),
-        orderBy(COLUMNS.VENDORS.BUSINESS_NAME), // Required for != filter
-        orderBy(COLUMNS.VENDORS.RATING, 'desc'),
-        limit(20)
+      // Fetch vendors and filter/sort client-side to avoid unindexed multi-field inequality queries
+      const rawVendors = await FirestoreService.getDocuments<any>(COLLECTIONS.VENDORS, [
+        limit(50)
       ]);
+      const vendorsData = rawVendors
+        .filter((v) => v.is_active !== false && Boolean(v.business_name?.trim()))
+        .sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0))
+        .slice(0, 20);
 
       // Get profiles and review counts for each vendor
       const vendorsWithReviews = await Promise.all(
         vendorsData.map(async (vendor) => {
           try {
-            // Fetch profile
-            const profile = await FirestoreService.getDocument<any>(COLLECTIONS.PROFILES, vendor.user_id);
+            // Fetch profile only when authenticated (profiles collection requires auth)
+            const profile = auth.currentUser && vendor.user_id
+              ? await FirestoreService.getDocument<any>(COLLECTIONS.PROFILES, vendor.user_id)
+              : undefined;
 
             // Fetch review count
             const reviewCount = await FirestoreService.countDocuments(COLLECTIONS.REVIEWS, [
@@ -145,8 +148,10 @@ export const VendorsScreen: React.FC = () => {
       const vendorsWithReviews = await Promise.all(
         searchResults.map(async (vendor) => {
           try {
-            // Fetch profile
-            const profile = await FirestoreService.getDocument<any>(COLLECTIONS.PROFILES, vendor.user_id);
+            // Fetch profile only when authenticated (profiles collection requires auth)
+            const profile = auth.currentUser && vendor.user_id
+              ? await FirestoreService.getDocument<any>(COLLECTIONS.PROFILES, vendor.user_id)
+              : undefined;
 
             // Fetch review count
             const reviewCount = await FirestoreService.countDocuments(COLLECTIONS.REVIEWS, [
@@ -205,8 +210,10 @@ export const VendorsScreen: React.FC = () => {
         const vendorsWithReviews = await Promise.all(
           marketVendors.map(async (vendor) => {
             try {
-              // Fetch profile
-              const profile = await FirestoreService.getDocument<any>(COLLECTIONS.PROFILES, vendor.user_id);
+              // Fetch profile only when authenticated (profiles collection requires auth)
+              const profile = auth.currentUser && vendor.user_id
+                ? await FirestoreService.getDocument<any>(COLLECTIONS.PROFILES, vendor.user_id)
+                : undefined;
 
               // Fetch review count
               const reviewCount = await FirestoreService.countDocuments(COLLECTIONS.REVIEWS, [

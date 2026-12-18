@@ -365,10 +365,11 @@ async function handleSubscriptionPayment(reference: string, amount: number, data
             });
 
             // Log transaction for admin dashboard
+            const paymentMethod = metadata.payment_gateway || "paystack";
             await db.collection("payment_transactions").add({
                 amount: amount,
                 payment_status: "paid",
-                payment_method: "paystack",
+                payment_method: paymentMethod,
                 payment_reference: reference,
                 created_at: admin.firestore.FieldValue.serverTimestamp(),
                 vendor_id: vendorId,
@@ -402,33 +403,53 @@ async function handleOrderPayment(reference: string, amount: number, data: any) 
         }
 
         const metadata = data.metadata || {};
-        const orderId = metadata.order_id;
+        const paymentMethod = metadata.payment_gateway || "paystack";
+        const rawOrderIds: string[] = [];
+        if (Array.isArray(metadata.order_ids)) {
+            for (const id of metadata.order_ids) {
+                if (typeof id === "string" && id.trim()) rawOrderIds.push(id.trim());
+            }
+        } else if (typeof metadata.order_ids === "string" && metadata.order_ids.trim()) {
+            for (const id of metadata.order_ids.split(",")) {
+                if (id.trim()) rawOrderIds.push(id.trim());
+            }
+        }
+        if (typeof metadata.order_id === "string" && metadata.order_id.trim()) {
+            rawOrderIds.push(metadata.order_id.trim());
+        }
+        const orderIds = Array.from(new Set(rawOrderIds));
 
-        if (orderId) {
+        for (const orderId of orderIds) {
             // Update order payment status
             const orderRef = db.collection("orders").doc(orderId);
             const orderDoc = await orderRef.get();
 
             if (orderDoc.exists) {
+                const orderData = orderDoc.data();
+                const orderAmount = orderIds.length > 1 && Number(orderData?.total_amount) > 0
+                    ? Number(orderData?.total_amount)
+                    : amount;
+
                 await orderRef.update({
                     payment_status: "paid",
                     payment_reference: reference,
-                    payment_method: "paystack",
+                    payment_method: paymentMethod,
                     payment_date: admin.firestore.FieldValue.serverTimestamp(),
                     updated_at: admin.firestore.FieldValue.serverTimestamp(),
                 });
 
                 // Create escrow transaction if needed
-                const orderData = orderDoc.data();
                 if (orderData && !orderData.escrow_id) {
                     const escrowRef = await db.collection("escrow_transactions").add({
                         order_id: orderId,
                         buyer_id: orderData.buyer_id || orderData.user_id,
                         vendor_id: orderData.vendor_id,
-                        total_amount: amount,
-                        platform_fee: Math.round(amount * 0.05 * 100) / 100, // 5% platform fee
-                        vendor_amount: Math.round(amount * 0.95 * 100) / 100, // 95% to vendor
+                        total_amount: orderAmount,
+                        amount: orderAmount,
+                        platform_fee: Math.round(orderAmount * 0.05 * 100) / 100, // 5% platform fee
+                        vendor_amount: Math.round(orderAmount * 0.95 * 100) / 100, // 95% to vendor
                         status: "held",
+                        held_at: admin.firestore.FieldValue.serverTimestamp(),
                         created_at: admin.firestore.FieldValue.serverTimestamp(),
                     });
 
@@ -444,7 +465,7 @@ async function handleOrderPayment(reference: string, amount: number, data: any) 
                         const vendorPhone = vendorData?.business_phone || vendorData?.phone;
 
                         if (vendorPhone) {
-                            const message = `New Order! You have received a new order #${orderId} for N${amount.toLocaleString()}. Check your dashboard to process it.`;
+                            const message = `New Order! You have received a new order #${orderId} for N${orderAmount.toLocaleString()}. Check your dashboard to process it.`;
                             await sendSmsViaTermii(vendorPhone, message);
                         }
                     } catch (smsError) {
@@ -496,13 +517,14 @@ async function handleOrderPayment(reference: string, amount: number, data: any) 
         await db.collection("payment_transactions").add({
             amount: amount,
             payment_status: "paid",
-            payment_method: "paystack",
+            payment_method: paymentMethod,
             payment_reference: reference,
             created_at: admin.firestore.FieldValue.serverTimestamp(),
-            order_id: orderId || null,
+            order_id: orderIds[0] || null,
+            order_ids: orderIds,
             buyer_id: metadata.buyer_id || null,
             type: "order",
-            description: `Order Payment - ${orderId}`,
+            description: `Order Payment - ${orderIds.join(", ") || reference}`,
             customer_email: data.customer?.email || "",
         });
 
@@ -744,8 +766,9 @@ export const releaseEscrow = functions.https.onRequest(async (req, res) => {
         const callerProfile = await db.collection("profiles").doc(callerUid).get();
         const isAdmin = callerProfile.exists && callerProfile.data()?.role === "admin";
         const orderBuyerId = orderInfo.buyer_id || orderInfo.user_id;
-        if (!isAdmin && callerUid !== orderBuyerId && callerUid !== orderInfo.vendor_id) {
-            throw { status: 403, message: "Not authorized to release escrow for this order" };
+        // Only the buyer or an admin may release escrow (vendors cannot self-release)
+        if (!isAdmin && callerUid !== orderBuyerId) {
+            throw { status: 403, message: "Only the buyer or an administrator can release escrow for this order" };
         }
 
         // Transactional Consistency
@@ -1235,6 +1258,8 @@ import * as gigl from './gigl';
 export const getGiglPrice = gigl.getGiglPrice;
 export const trackGiglShipment = gigl.trackGiglShipment;
 export const createGiglDropoff = gigl.createGiglDropoff;
+export const syncGiglDeliveryStatus = gigl.syncGiglDeliveryStatus;
+export const giglWebhook = gigl.giglWebhook;
 
 // Export Google Maps proxy functions
 import * as googleMaps from './googleMaps';

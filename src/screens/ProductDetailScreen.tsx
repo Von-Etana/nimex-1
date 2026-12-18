@@ -124,16 +124,19 @@ export const ProductDetailScreen: React.FC = () => {
       if (productData) {
         setProduct(productData);
 
-        // Increment views count
-        await FirestoreService.updateDocument(COLLECTIONS.PRODUCTS, id!, {
-          views_count: (productData.views_count || 0) + 1
-        });
-
         // Fetch vendor data
-        const vendorData = await FirestoreService.getDocument<Vendor>(COLLECTIONS.VENDORS, productData.vendor_id);
+        if (productData.vendor_id) {
+          const vendorData = await FirestoreService.getDocument<Vendor>(COLLECTIONS.VENDORS, productData.vendor_id);
+          if (vendorData) {
+            setVendor(vendorData);
+          }
+        }
 
-        if (vendorData) {
-          setVendor(vendorData);
+        // Only increment views_count if the signed-in user owns the product (avoids permission-denied for buyers/guests)
+        if (user && user.uid === productData.vendor_id) {
+          FirestoreService.updateDocument(COLLECTIONS.PRODUCTS, id!, {
+            views_count: (productData.views_count || 0) + 1
+          }).catch(() => {});
         }
       }
     } catch (error) {

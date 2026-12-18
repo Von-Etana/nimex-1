@@ -50,6 +50,23 @@ class PaystackService {
     }
   }
 
+  private async getAuthHeaders(): Promise<Record<string, string>> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    try {
+      const { getApps } = await import('firebase/app');
+      if (getApps().length > 0) {
+        const { getAuth } = await import('firebase/auth');
+        const token = await getAuth().currentUser?.getIdToken();
+        if (token) {
+          headers['Authorization'] = `Bearer ${token}`;
+        }
+      }
+    } catch {
+      // Allow tests without initialized Firebase auth to proceed
+    }
+    return headers;
+  }
+
   async initializeSubscriptionPayment(
     email: string,
     plan: string,
@@ -65,11 +82,12 @@ class PaystackService {
       }
 
       const reference = `NIMEX-SUB-${vendorId}-${plan}-${Date.now()}`;
+      const headers = await this.getAuthHeaders();
 
       // Try actual backend first
       const response = await fetchWithTimeout(`${this.apiUrl}/initializePayment`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           email,
           amount: Math.round(tier.price * 100),
@@ -80,12 +98,13 @@ class PaystackService {
             plan: plan,
             price: tier.price,
           },
-          callback_url: `${import.meta.env.VITE_APP_URL || window.location.origin}/vendor/subscription/success`,
+          callback_url: `${import.meta.env.VITE_APP_URL || window.location.origin}/vendor/subscription`,
         }),
       });
 
       if (response.ok) {
-        const data = await response.json();
+        const raw = await response.json();
+        const data = raw?.data ?? raw;
         return {
           success: true,
           data: {
@@ -122,10 +141,11 @@ class PaystackService {
   async initializePayment(request: NormalizedPaymentRequest): Promise<InitializePaymentResponse> {
     try {
       const reference = request.reference || `NIMEX-${request.orderId}-${Date.now()}`;
+      const headers = await this.getAuthHeaders();
 
       const response = await fetchWithTimeout(`${this.apiUrl}/initializePayment`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           email: request.customerEmail,
           amount: Math.round(request.amountNaira * 100),
@@ -139,7 +159,8 @@ class PaystackService {
       });
 
       if (response.ok) {
-        const data = await response.json();
+        const raw = await response.json();
+        const data = raw?.data ?? raw;
         return {
           success: true,
           data: {
@@ -235,24 +256,26 @@ class PaystackService {
 
   async verifyPayment(reference: string): Promise<VerifyPaymentResponse> {
     try {
+      const headers = await this.getAuthHeaders();
       const response = await fetchWithTimeout(`${this.apiUrl}/verifyPayment`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ reference }),
       });
 
       if (response.ok) {
-        const data = await response.json();
+        const raw = await response.json();
+        const data = raw?.data ?? raw;
         return {
           success: true,
           data: {
             reference: data.reference,
-            amount: data.amount / 100,
+            amount: (data.amount || 0) / 100,
             status: data.status,
             paidAt: data.paid_at,
             channel: data.channel,
             customer: {
-              email: data.customer.email,
+              email: data.customer?.email || '',
             },
           },
         };

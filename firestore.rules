@@ -44,33 +44,49 @@ service cloud.firestore {
         );
     }
     
-    // Profiles - users can read all, write own
+    // Profiles - users can read all, write own (role escalation prevented)
     match /profiles/{userId} {
       allow read: if isAuthenticated();
-      allow create: if isOwner(userId);
-      allow update: if isOwner(userId);
+      allow create: if isOwner(userId) && (
+        !('role' in request.resource.data) ||
+        request.resource.data.role in ['buyer', 'consumer', 'vendor', 'marketer']
+      );
+      allow update: if isAdmin() || (
+        isOwner(userId) && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role']) ||
+          (
+            resource.data.role in ['buyer', 'consumer'] &&
+            request.resource.data.role == 'vendor'
+          )
+        )
+      );
       allow delete: if isOwner(userId) || isAdmin();
     }
     
     // Vendors - public read, owner write (RESTRICTED)
     match /vendors/{vendorId} {
       allow read: if true;
-      allow create: if isOwner(vendorId);
-      // Update: Allow if owner or admin, BUT prevent modifying sensitive fields
-      // Protected fields: wallet_balance, verification_status, verification_badge, total_sales
-      // Allowed fields: subscription_status, subscription_plan, business details, etc.
+      allow create: if isOwner(vendorId) &&
+        (!('wallet_balance' in request.resource.data) || request.resource.data.wallet_balance == 0) &&
+        (!('verification_status' in request.resource.data) || request.resource.data.verification_status == 'pending') &&
+        (!('subscription_status' in request.resource.data) || request.resource.data.subscription_status in ['inactive', 'pending', 'trial', 'expired']);
+      // Update: Allow if owner or admin, BUT prevent modifying sensitive financial/verification/subscription fields
       allow update: if isAuthenticated() && (
         isAdmin() || 
         (
           (request.auth.uid == vendorId || resource.data.user_id == request.auth.uid) &&
-          // Prevent changing protected financial/verification fields
-          (!('wallet_balance' in request.resource.data) || request.resource.data.wallet_balance == resource.data.wallet_balance) &&
-          (!('verification_status' in request.resource.data) || request.resource.data.verification_status == resource.data.verification_status) && 
-          (!('verification_badge' in request.resource.data) || request.resource.data.verification_badge == resource.data.verification_badge) &&
-          (!('total_sales' in request.resource.data) || request.resource.data.total_sales == resource.data.total_sales) &&
-          (!('total_referrals' in request.resource.data) || request.resource.data.total_referrals == resource.data.total_referrals) &&
-          (!('referred_by_vendor_id' in request.resource.data) || request.resource.data.referred_by_vendor_id == resource.data.referred_by_vendor_id) &&
-          (!('referred_by_marketer_id' in request.resource.data) || request.resource.data.referred_by_marketer_id == resource.data.referred_by_marketer_id)
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'wallet_balance',
+            'verification_status',
+            'verification_badge',
+            'total_sales',
+            'total_referrals',
+            'referred_by_vendor_id',
+            'referred_by_marketer_id',
+            'subscription_status',
+            'subscription_plan',
+            'subscription_end_date'
+          ])
         )
       );
       allow delete: if isAdmin();
@@ -341,16 +357,23 @@ service cloud.firestore {
         request.resource.data.status == 'pending' &&
         (!('escrow_status' in request.resource.data) || request.resource.data.escrow_status == 'pending');
       
-      // Update: Prevent users from faking payment status
+      // Update: Prevent users from faking payment/escrow status or bypassing buyer confirmation
       allow update: if isAuthenticated() && (
         isAdmin() ||
         (
           (resource.data.buyer_id == request.auth.uid || resource.data.vendor_id == request.auth.uid) &&
-          // Prevent changing critical fields
-          request.resource.data.payment_status == resource.data.payment_status &&
-          request.resource.data.escrow_status == resource.data.escrow_status &&
-          request.resource.data.total_amount == resource.data.total_amount &&
-          request.resource.data.shipping_fee == resource.data.shipping_fee
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'payment_status',
+            'escrow_status',
+            'total_amount',
+            'shipping_fee'
+          ]) &&
+          !(
+            resource.data.vendor_id == request.auth.uid &&
+            resource.data.buyer_id != request.auth.uid &&
+            request.resource.data.status == 'completed' &&
+            resource.data.status != 'completed'
+          )
         )
       );
       allow delete: if isAdmin();
@@ -509,5 +532,59 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
-}
+
+    // Delivery Settings - public/authenticated read, admin write
+    match /delivery_settings/{settingId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Payment Transactions - owner and admin read, backend-only write
+    match /payment_transactions/{txId} {
+      allow read: if isAuthenticated() && (
+        resource.data.user_id == request.auth.uid ||
+        resource.data.vendor_id == request.auth.uid ||
+        resource.data.buyer_id == request.auth.uid ||
+        isAdmin()
+      );
+      allow write: if false; // Backend only
+    }
+
+    // System Logs - admin read only, backend-only write
+    match /system_logs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Platform Settings - authenticated read, admin write
+    match /platform_settings/{sectionId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Contact Messages - anyone can submit, admin can read/manage
+    match /contact_messages/{messageId} {
+      allow create: if request.resource.data.keys().hasAll(['name', 'email', 'message']) &&
+        request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 200 &&
+        request.resource.data.email is string && request.resource.data.email.size() > 0 && request.resource.data.email.size() <= 200 &&
+        request.resource.data.message is string && request.resource.data.message.size() > 0 && request.resource.data.message.size() <= 5000;
+      allow read, update, delete: if isAdmin();
+    }
+
+    // Personalization & Analytics History - owner only
+    match /user_search_history/{historyId} {
+      allow create: if isAuthenticated() && request.resource.data.user_id == request.auth.uid;
+      allow read, update, delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+    }
+
+    match /product_views/{viewId} {
+      allow create: if isAuthenticated() && request.resource.data.user_id == request.auth.uid;
+      allow read, update, delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+    }
+
+    match /user_interests/{interestId} {
+      allow create: if isAuthenticated() && request.resource.data.user_id == request.auth.uid;
+      allow read, update, delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+    }
+  }
 }

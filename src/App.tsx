@@ -310,7 +310,7 @@ const App: React.FC = () => {
                 <Route
                   path="/vendor/dashboard"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute allowedRoles={['vendor', 'admin']}>
                       <VendorLayout>
                         <VendorDashboardScreen />
                       </VendorLayout>
@@ -321,7 +321,7 @@ const App: React.FC = () => {
                 <Route
                   path="/vendor/ads"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute allowedRoles={['vendor', 'admin']}>
                       <VendorLayout>
                         <AdsManagementScreen />
                       </VendorLayout>
@@ -332,7 +332,7 @@ const App: React.FC = () => {
                 <Route
                   path="/vendor/products"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute allowedRoles={['vendor', 'admin']}>
                       <VendorLayout>
                         <ProductsManagementScreen />
                       </VendorLayout>
@@ -343,7 +343,7 @@ const App: React.FC = () => {
                 <Route
                   path="/vendor/products/create"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute allowedRoles={['vendor', 'admin']}>
                       <VendorLayout>
                         <CreateProductScreen />
                       </VendorLayout>
@@ -353,7 +353,7 @@ const App: React.FC = () => {
                 <Route
                   path="/vendor/products/:id/edit"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute allowedRoles={['vendor', 'admin']}>
                       <VendorLayout>
                         <CreateProductScreen />
                       </VendorLayout>
@@ -364,7 +364,7 @@ const App: React.FC = () => {
                 <Route
                   path="/vendor/orders"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute allowedRoles={['vendor', 'admin']}>
                       <VendorLayout>
                         <OrdersManagementScreen />
                       </VendorLayout>
@@ -374,7 +374,7 @@ const App: React.FC = () => {
                 <Route
                   path="/vendor/orders/:orderId"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute allowedRoles={['vendor', 'admin']}>
                       <VendorLayout>
                         <VendorOrderDetailsScreen />
                       </VendorLayout>
@@ -385,7 +385,7 @@ const App: React.FC = () => {
                 <Route
                   path="/vendor/deliveries"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute allowedRoles={['vendor', 'admin']}>
                       <VendorLayout>
                         <DeliveryManagementScreen />
                       </VendorLayout>
@@ -396,7 +396,7 @@ const App: React.FC = () => {
                 <Route
                   path="/vendor/escrow"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute allowedRoles={['vendor', 'admin']}>
                       <VendorLayout>
                         <EscrowDashboardScreen />
                       </VendorLayout>
@@ -407,7 +407,7 @@ const App: React.FC = () => {
                 <Route
                   path="/vendor/account"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute allowedRoles={['vendor', 'admin']}>
                       <VendorLayout>
                         <VendorAccountScreen />
                       </VendorLayout>
@@ -418,7 +418,7 @@ const App: React.FC = () => {
                 <Route
                   path="/vendor/settings"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute allowedRoles={['vendor', 'admin']}>
                       <VendorLayout>
                         <VendorProfileSettingsScreen />
                       </VendorLayout>
@@ -429,7 +429,7 @@ const App: React.FC = () => {
                 <Route
                   path="/vendor/analytics"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute allowedRoles={['vendor', 'admin']}>
                       <VendorLayout>
                         <AnalyticsScreen />
                       </VendorLayout>
@@ -440,7 +440,7 @@ const App: React.FC = () => {
                 <Route
                   path="/vendor/customers"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute allowedRoles={['vendor', 'admin']}>
                       <VendorLayout>
                         <CustomersScreen />
                       </VendorLayout>
@@ -451,7 +451,7 @@ const App: React.FC = () => {
                 <Route
                   path="/vendor/messages"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute allowedRoles={['vendor', 'admin']}>
                       <VendorLayout>
                         <MessagesScreen />
                       </VendorLayout>
@@ -462,7 +462,7 @@ const App: React.FC = () => {
                 <Route
                   path="/vendor/wallet"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute allowedRoles={['vendor', 'admin']}>
                       <VendorLayout>
                         <WalletScreen />
                       </VendorLayout>
@@ -473,7 +473,7 @@ const App: React.FC = () => {
                 <Route
                   path="/vendor/referrals"
                   element={
-                    <ProtectedRoute>
+                    <ProtectedRoute allowedRoles={['vendor', 'admin']}>
                       <VendorLayout>
                         <ReferralsScreen />
                       </VendorLayout>

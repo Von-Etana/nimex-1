@@ -49,6 +49,8 @@ export const CustomersScreen: React.FC = () => {
   useEffect(() => {
     if (user) {
       loadCustomers();
+    } else {
+      setLoading(false);
     }
   }, [user]);
 

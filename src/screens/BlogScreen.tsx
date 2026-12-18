@@ -98,6 +98,7 @@ const categories = [
 
 export const BlogScreen: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = React.useState('All Posts');
+  const [selectedPost, setSelectedPost] = React.useState<(typeof blogPosts)[number] | null>(null);
 
   const filteredPosts = selectedCategory === 'All Posts'
     ? blogPosts
@@ -137,6 +138,7 @@ export const BlogScreen: React.FC = () => {
           {filteredPosts.map((post) => (
             <Card
               key={post.id}
+              onClick={() => setSelectedPost(post)}
               className="border border-neutral-200 shadow-sm hover:shadow-md transition-shadow cursor-pointer group"
             >
               <CardContent className="p-0">
@@ -193,6 +195,58 @@ export const BlogScreen: React.FC = () => {
           </div>
         )}
       </div>
+
+      {selectedPost && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          onClick={() => setSelectedPost(null)}
+        >
+          <div
+            className="bg-white rounded-xl max-w-2xl w-full max-h-[85vh] overflow-y-auto shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="aspect-video w-full overflow-hidden rounded-t-xl">
+              <img
+                src={selectedPost.image}
+                alt={selectedPost.title}
+                className="w-full h-full object-cover"
+              />
+            </div>
+            <div className="p-6 md:p-8">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-2">
+                  <span className="px-3 py-1 bg-primary-100 text-primary-700 rounded-full font-sans text-xs font-semibold">
+                    {selectedPost.category}
+                  </span>
+                  <span className="font-sans text-xs text-neutral-500">{selectedPost.readTime}</span>
+                </div>
+                <button
+                  onClick={() => setSelectedPost(null)}
+                  className="text-sm font-medium text-neutral-500 hover:text-neutral-900 px-2 py-1"
+                >
+                  Close ✕
+                </button>
+              </div>
+              <h2 className="font-heading font-bold text-neutral-900 text-2xl mb-3">
+                {selectedPost.title}
+              </h2>
+              <div className="flex items-center gap-4 text-xs text-neutral-500 mb-6 pb-4 border-b border-neutral-100">
+                <span>By {selectedPost.author}</span>
+                <span>{selectedPost.date}</span>
+              </div>
+              <div className="space-y-4 font-sans text-neutral-700 leading-relaxed">
+                <p>{selectedPost.excerpt}</p>
+                <p>
+                  Building a trusted store on NIMEX starts with clear product photography, transparent pricing,
+                  and prompt fulfillment through our escrow-protected delivery workflow. Vendors who keep
+                  inventory accurate and respond quickly to buyer inquiries consistently earn higher ratings
+                  and repeat orders.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
